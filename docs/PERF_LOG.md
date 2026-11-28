@@ -5460,3 +5460,60 @@ all in scoring and densified scoring.
 The README's cross-hardware table and `--tf32` row come from this table.
 Artifacts are in `figures/benchmark_results/1.0/{nvidia-a100-sxm4-80gb,nvidia-l40s,apple-m5}/`;
 the outputs aren't on HF.
+
+## 2026-11-27 — figwig's ISA-L decoder on x86 Linux: faster raw decode, no end-to-end gain; still not adopted (measurement only, no code change)
+
+The 2026-11-01 entry rejected figwig 0.2.0's `isal` engine on Apple
+Silicon, where it was slower, and left x86 Linux untested. This entry
+tests it on cbsugpu01 (Xeon E5-2620 v4, Broadwell, AVX2; TITAN Xp; the
+1.0 TITAN Xp benchmark machine), pydreg 1.0.0 @ 8310516, figwig 0.2.0.
+
+**Version gotcha.** figwig 0.2.0 has verified only ISA-L 2.31.1's
+`inflate_state` layout, the one python-isal 1.8.0 bundles. The current
+python-isal (1.9.1) bundles ISA-L 2.32.1, so with it `engine='auto'`
+silently stays on zlib, and `engine='isal'` falls back to python-isal's
+per-block `decompress`. Everything below uses `isal==1.8.0`, with
+figwig's numba ISA-L kernel confirmed in use (`_IsalDecoder`). Any future
+`isal` extra would need that pin until figwig verifies newer layouts.
+
+**Stage benchmark** (G1, best of 3, engine order alternated per rep,
+engine forced per read through a reader proxy; extraction is chr1's
+1,628,945 informative positions in the pipeline's 4,096-position chunks;
+features bit-identical across engines):
+
+| stage | threads | zlib | isal | isal speedup |
+|---|---|---|---|---|
+| raw decode, whole genome, both strands | 1 | 11.71 s | 10.37 s | 1.13x |
+| infp scan, whole genome | 1 | 22.48 s | 22.21 s | 1.01x |
+| chr1 extraction | 1 | 12.98 s | 13.13 s | 0.99x |
+| raw decode, whole genome, both strands | 16 | 10.79 s | 9.45 s | 1.14x |
+| infp scan, whole genome | 16 | 20.56 s | 20.15 s | 1.02x |
+| chr1 extraction | 16 | 6.41 s | 6.46 s | 0.99x |
+
+Unlike on Apple Silicon, ISA-L really is faster at inflating here (about
+13%). But the saving is about 1.3 s across the whole genome, and
+decompression is too small a share of the infp scan (where it gives 1-2%)
+or of extraction (flat, even slightly slower) to matter.
+
+**End to end** (`--backend cupy --cores 16 --seed 0`, TITAN Xp, engine
+forced by wrapping `BigWigReader.read`, order alternated per rep, 30 s
+between runs):
+
+| library | engine | wall | infp scan | extracting (informative) | calling peaks |
+|---|---|---|---|---|---|
+| K562_groseq | zlib | 736.1 / 690.0 s | 17.50 / 17.29 s | 23.9 / 23.3 s | 222.3 / 197.3 s |
+| K562_groseq | isal | 712.1 / 704.9 s | 19.30 / 17.62 s | 34.4 / 25.9 s | 196.5 / 199.2 s |
+| G1 | zlib | 2300.6 s | 20.96 s | 77.7 s | 495.2 s |
+| G1 | isal | 2295.2 s | 20.73 s | 72.0 s | 499.8 s |
+
+Every output file was byte-identical across engines and reps. Wall-time
+differences are noise: K562's two zlib runs differ from each other by
+46 s, mostly in peak calling, which doesn't read bigWigs at all. As
+expected, on a GPU run feature extraction overlaps with
+`scorer.predict` (G1: about 75 s of extraction inside about 1,148 s of
+scoring), so only the infp scan's sub-second saving could reach wall
+time, and it doesn't show above the noise.
+
+Not adopted, now on either platform: no `isal` dependency or extra. A
+CPU-only run on x86, where extraction isn't hidden, would gain nothing
+either, since extraction itself isn't faster.
