@@ -36,7 +36,7 @@ For one library (Jurkat ChRO-seq replicate 1, about 5M informative positions), w
 | NVIDIA Titan Xp | 13.7 min | n/a | 5.8 GiB | 0.99979 |
 | Apple M5, `mlx` | 27.2 min | 18.1 min (1.50x) | 4.9 GiB | 0.99951 (0.99469) |
 
-The NVIDIA runs used 16 CPU cores and the M5 run used its 10. dREG took 72 min on this library on the Titan Xp node. Peak calling runs on the CPU, so the host CPU matters too: the A100's node is slower than the L40S's here. Without `--tf32`, every NVIDIA GPU gives identical output. Full logs are in [`figures/benchmark_results/1.0/`](../figures/benchmark_results/1.0/).
+The NVIDIA runs used 16 CPU cores and the M5 run used its 10. dREG took 72 min on this library on the Titan Xp node. Peak calling runs on the CPU, so the host CPU matters too: the A100's node is slower than the L40S's here. Without `--tf32`, every NVIDIA GPU gives identical output. Full logs are in [`figures/benchmark_results/1.0/`](../figures/benchmark_results/1.0/). On an NVIDIA RTX 5080 (Ryzen 7 9800X3D, 16 threads), the post-1.0.1 memory/data-path pass cut `Jurkat_ChROseq_1` from 4.96 min / 6.27 GiB RSS / ~2.0 GiB VRAM delta down to **4.51 min / 4.87 GiB RSS / ~1.55 GiB VRAM delta** at 0.99981 Jaccard vs dREG (see [`PERF_LOG.md`](PERF_LOG.md)).
 
 ## Where the time goes
 

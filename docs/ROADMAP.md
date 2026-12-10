@@ -112,11 +112,12 @@ wall time, and `stats.pmv_laplace` is ~97.5% of block CPU time.
 
 ## 4. Secondary / Trade-off Items
 
-- **GPU `pydreg_rbf_gemv` micro-tuning** ([backend.py](file:///home/adamyhe/github/pydreg/src/pydreg/backend.py#L409-L434)):
-  Vectorized `float4` loads (when `n_cols % 4 == 0`) and warp-shuffle
-  reductions (`__shfl_down_sync`). Low ceiling (~5–11% of scoring time since
-  cuBLAS `sgemm` already dominates), so benchmark on real RTX 3080 / L40S /
-  TITAN Xp hardware before adopting.
+- **GPU `pydreg_rbf_gemv` micro-tuning** ([backend.py](file:///home/adamyhe/github/pydreg/src/pydreg/backend.py#L409-L434)) *(deprioritized)*:
+  CUDA-event profiling on an RTX 5080 (4,096 queries × 605,187 SVs) measured
+  `pydreg_rbf_gemv` at **13.1 ms** (18.7% of fp32 / 25.0% of tf32 scoring),
+  already achieving **~756 GB/s (~79% of theoretical peak GDDR7 bandwidth)**.
+  Even reaching 100% peak bandwidth would save at most ~2.7 ms (<4–5% of
+  scoring time), so `float4`/warp-shuffle tuning is low priority.
 - **CPU `DREGModel.predict` SV chunk tuning** ([models.py](file:///home/adamyhe/github/pydreg/src/pydreg/models.py#L197)):
   Benchmark smaller `chunk` defaults (e.g. 2048–4096 vs 20,000) to keep the
   reusable `cross` buffer L3-cache-resident between BLAS GEMM and

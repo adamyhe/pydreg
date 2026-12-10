@@ -5675,3 +5675,31 @@ All output counts (`n_gap`, `n_broad`, `n_tasks`, `n_chr1_centers`) matched iden
 Both real-GPU pytest cases (`test_cupy_fused_kernel_matches_reference_on_real_gpu`
 and `test_cupy_float32_scorer_unaffected_by_a_tf32_scorer_on_real_gpu`) also
 passed on the RTX 5080.
+
+### 7. Real end-to-end bigWig validation (`Jurkat_ChROseq_1`, RTX 5080)
+
+Full CLI runs (`--backend cupy --cores 16 --seed 0`, local cached models,
+`/usr/bin/time -v`, `nvidia-smi` VRAM polling) on the technical note's
+`Jurkat_ChROseq_1` library (GSM3309957; 4,997,104 informative -> 7,701,391
+dense positions, 47,875 broad peaks):
+
+| metric | `v1.0.1` | branch | delta |
+|---|---|---|---|
+| **End-to-end wall time** | **297.63 s (4.96 min)** | **270.43 s (4.51 min)** | **-27.20 s (1.10x faster)** |
+| **Peak RSS (`/usr/bin/time -v`)** | **6,416.9 MiB (6.27 GiB)** | **4,989.3 MiB (4.87 GiB)** | **-1,427.6 MiB (-22.2%)** |
+| **Peak VRAM delta (`nvidia-smi`)** | **1,997 MiB** | **1,549 MiB** | **-448 MiB (-22.4%)** |
+| Model loading | 2.84 s | 2.08 s | **1.37x faster** |
+| CuPy backend init | 2.49 s | 0.44 s | **5.66x faster** |
+| Informative-position scan (`infp`) | 5.94 s | 2.05 s | **2.90x faster** (-3.89 s) |
+| Scoring informative positions (GPU) | 97.34 s | 102.05 s | ~parity (run-to-run GPU noise) |
+| Densifying & merging into broad peaks | 86.08 s | 71.28 s | **-14.80 s** (non-GPU: 25.6 -> 10.5 s, **2.44x**) |
+| Peak-calling pre-worker setup | 4.30 s | 0.17 s | **25.9x faster** (-4.14 s) |
+| Calling peaks (total) | 96.43 s | 86.66 s | **-9.77 s (1.11x)** |
+| Writing outputs | 4.88 s | 4.45 s | **1.10x faster** |
+| Called peaks / Jaccard vs real dREG | 48,170 / **0.999816** | 48,171 / **0.999805** | parity (`0.999957` vs `v1.0.1`) |
+
+Post-PR wall-time breakdown on RTX 5080 (270.4 s total): GPU scoring is
+160.2 s (59.3%), `call_peaks` (`pmv_laplace`) is 86.7 s (32.0%), and all
+other stages combined (`load` + `infp` + `find_gap` + `broadpeak` +
+`write_outputs`) are now down to 23.5 s (8.7%). That makes `pmv_laplace`
+the clear next optimization target (see `docs/ROADMAP.md`).
