@@ -5517,3 +5517,120 @@ time, and it doesn't show above the noise.
 Not adopted, now on either platform: no `isal` dependency or extra. A
 CPU-only run on x86, where extraction isn't hidden, would gain nothing
 either, since extraction itself isn't faster.
+
+## 2026-12-09 — 100%-exact memory/VRAM/speed/dependency optimization pass
+
+Full-package audit of `src/pydreg/`, `pyproject.toml`, and the 1.0 benchmark
+logs (`figures/benchmark_results/1.0/`) identified several zero-approximation
+wins across VRAM, host RSS, pandas/Python wall time, and runtime dependencies.
+All changes below are 100% exact (validated against the full pytest suite:
+156 passed, 5 skipped — 18 new tests added). Items requiring real-data Jaccard
+or clean-GPU-node validation are tracked in `docs/ROADMAP.md`.
+
+### 1. VRAM & GPU memory (`backend.py`, `pipeline.py`)
+
+- **Eliminated 831 MiB `SV**2` GPU/unified-memory temporary**:
+  `_build_cupy_predict_fn` and `_build_mlx_predict_fn` previously computed
+  `sq_sv = cp.sum(SV**2, axis=1)` / `mx.sum(SV**2, axis=1)` on the
+  `(605_187, 360)` float32 `SV` matrix (831 MiB), transiently allocating a
+  second 831 MiB `SV**2` buffer that CuPy's memory pool retained — directly
+  explaining the ~1844 MB "pre-kernel VRAM floor" observed in the 2026-08-20
+  entry. Both tiers now upload `dreg_model._sq_sv` (2.4 MB, already computed in
+  float64), saving **~831 MiB VRAM** (~45% of CuPy's floor) and **~831 MiB
+  unified RAM** on Apple Silicon.
+- **Chunked CuPy `SV` upload + single reusable `cross` workspace**:
+  `SV` is now uploaded in `sv_chunk` slices into `cp.empty(..., dtype=cp.float32)`
+  (avoiding a transient 831 MiB float32 cast on the host), and `_predict`
+  reuses one flat `cross_buf` via `cp.matmul(X, SV[start:end].T, out=cross)`
+  so ragged final SV chunks and smaller tail query batches don't fragment
+  CuPy's memory pool.
+- **Release model/GPU memory before peak calling**: `pipeline.run()` now drops
+  `infp_bed`, `score_fn`, `scorer`, and `model` (`1.62 GiB` float64 `SV`) and
+  calls `cp.get_default_memory_pool().free_all_blocks()` / `mx.clear_cache()`
+  immediately after `get_dense_infp()` completes, before `peaks.call_peaks()`
+  forks worker processes.
+
+### 2. Model loading & CPU `DREGModel` memory (`_safetensors_io.py`, `models.py`)
+
+- **Zero-copy safetensors reader**: `_safetensors_io.open_safetensors`
+  previously held the compressed `.zst` (~420 MB), decompressed bytes
+  (~1.74 GB), and `safetensors.numpy.load(data)`'s copied arrays (~1.74 GB)
+  simultaneously (~3.5 GB peak during load). It now stream-decompresses
+  directly into a single writable `bytearray` (using stdlib `compression.zstd`
+  on Python 3.14+ and `zstandard` on 3.11-3.13), validates the JSON header
+  against the safetensors bounds/dtype/shape invariants, and returns zero-copy
+  writable NumPy views via `np.frombuffer`. Eliminates the ~1.74 GB copy and
+  ~0.52 s memcpy, and drops `safetensors` from core runtime dependencies.
+- **Eliminated 1.62 GiB `self.SV**2` temporary in `DREGModel.__init__`**:
+  Replaced `np.sum(self.SV**2, axis=1)` with `np.einsum("ij,ij->i", self.SV, self.SV)`.
+  Measured on `(150_000, 360)` float64: **213.0 ms -> 8.7 ms (24.6x faster)**,
+  zero temporary allocation (saves **1.62 GiB** on the full 605k x 360 SVR).
+- **Reusable `cross` buffer in `DREGModel.predict()`**: Preallocates one flat
+  buffer and uses `np.matmul(X_scaled, sv_block.T, out=cross)` instead of
+  allocating a fresh 655 MB array on each SV chunk.
+
+### 3. `peaks.py` data-path speed & RSS
+
+Real 1.0 logs showed ~38–50 s on Jurkat ChRO-seq (5M->7.7M rows) and ~150–170 s
+on G1 (17.1M->22.3M rows) spent in pandas/Python overhead around `find_gap_infp`,
+redundant multi-million-row `sort_values`, and per-chromosome DataFrame scans.
+
+- **`find_gap_infp` rewritten with per-chromosome `np.searchsorted`**:
+  Replaced `existing = set(zip(chrom, start))` + dict-per-row +
+  `pd.MultiIndex.from_tuples(list(existing))` with per-chromosome binary search
+  against the already-sorted `starts` array. Measured on 1.92M rows across 24
+  chroms: **2.90 s -> 0.26 s (11.0x faster)**, exact match, eliminating the
+  multi-GB tuple-set/MultiIndex peak (projected **-3.5 to -4.0 GB RSS** and
+  **~50 s** saved on G1).
+- **Eliminated O(C*N) `df[df[chrom_col] == chrom]` scans & redundant sorts**:
+  Added `_is_sorted_by_chrom_start` / `_ensure_sorted_by_chrom_start` and
+  single-pass `_chrom_slices` in `get_broadpeak_summary`, `find_gap_infp`,
+  `_pred_dense_infp`, and `_peak_calling_tasks`. Measured on 1.92M rows x 24
+  chroms: **0.916 s -> 0.063 s (14.5x faster)** for chrom slicing alone, plus
+  skipping redundant 7.7M–22.3M-row `sort_values` copies.
+- **`_pred_dense_infp` cleanup**: Dropped per-peak `np.unique`/`np.concatenate`
+  (48k–111k calls) and replaced `~np.isin` + redundant `np.sort` with
+  `np.searchsorted` on sorted `existing_starts`.
+
+### 4. `infp.py`, `io.py`, `features.py`, and `_write_outputs`
+
+- **`infp.py` phase deduplication + strided mask**: For `WINDOW_OR = 100` at
+  `step = 50`, 7 of the 9 phases (`100..400`) are strict shifted subsets of
+  phases `0` and `50`; tracking seen `phase % WINDOW_OR` skips all 7 redundant
+  passes bit-identically. `_dedupe_centers` now accepts `stride`
+  (`gcd(step, WINDOW_OR//2, WINDOW_AND//2) == 50`), shrinking chr1's boolean
+  mask from **249 MB -> 5 MB (50x smaller)** and marking arrays directly without
+  `np.concatenate`. Measured on a 249 Mb chr1 array: **215.3 ms -> 42.9 ms
+  (5.01x faster)**, bit-exact.
+- **`io.windowed_sum` 1-pass parallel numba kernel**: `_sum_tiles_numba` sums
+  `float32` tiles directly into `float64` in parallel, eliminating the 40 MB
+  float64 cast temporary per 5M-bp chunk. Measured per 5M-bp chunk:
+  **3.22 ms -> 1.68 ms (1.92x, 1 thread)** and **3.09 ms -> 0.46 ms (6.71x, 4
+  threads)**, bit-exact.
+- **`features.py` & `infp.py` pool reuse / zero-alloc binning**: Reused a
+  single `ThreadPoolExecutor(max_workers=1)` across clusters/chromosomes. In
+  `_binned_sums_batch_numba`, removed per-zoom `zoom_bins = np.empty(2 * H)`
+  inside `prange`, writing directly into `out` (measured **1.11x** at 4 threads,
+  bit-exact; note: an `if v == 0.0` exp-skip branch was benchmarked and
+  rejected at **0.70x** because it broke LLVM SIMD vectorization).
+- **`pipeline._write_outputs` moved bigWig writes to `ThreadPoolExecutor`**:
+  `figwig.BigWigWriter` releases the GIL; moving `bigwig_tasks` off
+  `ProcessPoolExecutor` avoids pickling the 7.7M–22.3M-row `infp_out` DataFrame
+  across IPC and eliminates Python 3.12+'s multi-threaded `fork()` deprecation
+  warnings/deadlock risk. `io.write_bigwig` also skips redundant `sort_values`
+  and uses `astype(..., copy=False)`.
+
+### 5. Dependency reduction (`pyproject.toml`, `peaks.py`, `backend.py`)
+
+- **Dropped `statsmodels` (34.0 MB + `patsy`)**: Replaced the single
+  `multipletests` call in `peaks.select_sig_peak` with
+  `scipy.stats.false_discovery_control` (`bh`/`by`, `max_abs_diff = 1.1e-16` vs
+  `statsmodels`) plus exact pure-NumPy implementations for `bonferroni`,
+  `holm`, `hochberg`/`simes-hochberg`, and `hommel` (`max_abs_diff = 0.0`).
+- **Moved `scikit-learn` (30.9 MB + `joblib`) to optional extra `[sklearn]`**
+  (and `dev`): Never auto-selected; `BackendUnavailable` now points explicit
+  `--backend sklearn` users to `pip install 'pydreg[sklearn]'`.
+- **Dropped `safetensors` (1.3 MB) from runtime deps** (kept in `dev`):
+  Replaced by the zero-copy reader in `_safetensors_io.py`.
+- **Gated `zstandard` (23.9 MB) to `python_version < '3.14'`**: Python 3.14+
+  uses stdlib `compression.zstd`.

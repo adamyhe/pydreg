@@ -405,3 +405,26 @@ def test_write_outputs_survives_gap_filled_positions_outside_chromosome(tmp_path
 
     pd.testing.assert_frame_equal(dense_infp, dense_before)
     pd.testing.assert_frame_equal(peak_bed, peak_before)
+
+
+def test_release_gpu_memory_frees_cupy_and_mlx_pools(monkeypatch):
+    import sys
+    import types
+
+    calls = []
+    fake_pool = types.SimpleNamespace(free_all_blocks=lambda: calls.append("cupy"))
+    monkeypatch.setitem(
+        sys.modules,
+        "cupy",
+        types.SimpleNamespace(get_default_memory_pool=lambda: fake_pool),
+    )
+    monkeypatch.setitem(
+        sys.modules,
+        "mlx.core",
+        types.SimpleNamespace(clear_cache=lambda: calls.append("mlx")),
+    )
+
+    pipeline._release_gpu_memory("cupy")
+    pipeline._release_gpu_memory("mlx")
+    pipeline._release_gpu_memory("numpy")
+    assert calls == ["cupy", "mlx"]

@@ -22,13 +22,12 @@ dependencies = [
   # go below 3.11 -- there is no scipy release with both _qmvn_inner and
   # Python 3.10 support.
   "scipy>=1.16",
-  "statsmodels>=0.14",
-  "scikit-learn>=1.4",
   "figwig>=0.1",
   "pysam>=0.22",
   "huggingface-hub>=0.24",
-  "safetensors>=0.4",
-  "zstandard>=0.22",
+  # Python 3.14+ provides compression.zstd in the standard library (PEP 784);
+  # zstandard is only needed on Python 3.11-3.13.
+  "zstandard>=0.22; python_version < '3.14'",
   "numba>=0.64.0",
   "tqdm>=4.68.4",
   "threadpoolctl>=3.6.0",
@@ -97,11 +96,18 @@ gpu = [
 mlx = [
   "mlx>=0.20; sys_platform == 'darwin' and platform_machine == 'arm64'",
 ]
+# Optional CPU comparison tier (--backend sklearn); never auto-selected
+# (about 40x slower than the built-in NumPy/numba CPU backend).
+sklearn = [
+  "scikit-learn>=1.4",
+]
 
 [dependency-groups]
 dev = [
     "pytest>=8.0",
     "pytest-cov>=7.1.0",
+    "safetensors>=0.4",
+    "scikit-learn>=1.4",
 ]
 
 [project.urls]

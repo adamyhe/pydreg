@@ -19,6 +19,8 @@ property of a specific trained model (DREGModel exposes it after loading),
 passed in explicitly here rather than imported.
 """
 
+from concurrent.futures import ThreadPoolExecutor
+
 import numba
 import numpy as np
 
@@ -143,26 +145,25 @@ def _binned_sums_batch_numba(csum, offsets, window_sizes, half_n_windows, n_feat
             W = window_sizes[z]
             H = half_n_windows[z]
             span = W * H
-            zoom_bins = np.empty(2 * H, dtype=np.float64)
             true_max = 0.0
 
             base_left = off - span
             for h in range(H):
                 v = csum[base_left + W * (h + 1)] - csum[base_left + W * h]
-                zoom_bins[h] = v
+                out[i, col + h] = v
                 true_max = max(true_max, v)
 
             base_right = off + 1
             for h in range(H):
                 v = csum[base_right + W * (h + 1)] - csum[base_right + W * h]
-                zoom_bins[H + h] = v
+                out[i, col + H + h] = v
                 true_max = max(true_max, v)
 
             scale_max = 1.0 if true_max == 0.0 else 0.05 * true_max
             alpha = _ALPHA_LN99 / scale_max
             for h in range(2 * H):
                 out[i, col + h] = 1.0 / (
-                    1.0 + np.exp(-alpha * (zoom_bins[h] - scale_max))
+                    1.0 + np.exp(-alpha * (out[i, col + h] - scale_max))
                 )
             col += 2 * H
     return out
@@ -232,21 +233,31 @@ def _abs_cumsum(raw):
 
 
 def _extract_features_cluster(
-    bw_plus, bw_minus, chrom, cluster_centers, max_dist, window_sizes, half_n_windows
+    bw_plus,
+    bw_minus,
+    chrom,
+    cluster_centers,
+    max_dist,
+    window_sizes,
+    half_n_windows,
+    pool=None,
 ):
     lo = int(cluster_centers[0]) - max_dist
     hi = int(cluster_centers[-1]) + max_dist + 1
     offsets = (cluster_centers - lo).astype(np.int64)
 
-    from concurrent.futures import ThreadPoolExecutor
-
     def strand_csum(bw):
         return _abs_cumsum(io.fetch_raw(bw, chrom, lo, hi, dtype=np.float32))
 
-    with ThreadPoolExecutor(max_workers=1) as pool:
+    if pool is not None:
         rev_future = pool.submit(strand_csum, bw_minus)
         csum_fwd = strand_csum(bw_plus)
         csum_rev = rev_future.result()
+    else:
+        with ThreadPoolExecutor(max_workers=1) as local_pool:
+            rev_future = local_pool.submit(strand_csum, bw_minus)
+            csum_fwd = strand_csum(bw_plus)
+            csum_rev = rev_future.result()
     _check_finite(csum_fwd[-1], chrom, lo, hi)
     _check_finite(csum_rev[-1], chrom, lo, hi)
 
@@ -327,10 +338,11 @@ def extract_features_batch(
 
     clusters = _build_clusters(sorted_centers, max_dist)
 
-    for start_i, end_i in clusters:
-        cluster = sorted_centers[start_i:end_i]
-        out[order[start_i:end_i]] = _extract_features_cluster(
-            bw_plus, bw_minus, chrom, cluster, max_dist,
-            window_sizes, half_n_windows,
-        )
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        for start_i, end_i in clusters:
+            cluster = sorted_centers[start_i:end_i]
+            out[order[start_i:end_i]] = _extract_features_cluster(
+                bw_plus, bw_minus, chrom, cluster, max_dist,
+                window_sizes, half_n_windows, pool=pool,
+            )
     return out

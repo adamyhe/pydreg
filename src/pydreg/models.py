@@ -184,7 +184,7 @@ class DREGModel:
         # exact feature layout it was trained on, so this travels with it.
         self.window_sizes = np.array(meta["gdm_window_sizes"], dtype=int)
         self.half_n_windows = np.array(meta["gdm_half_nWindows"], dtype=int)
-        self._sq_sv = np.sum(self.SV**2, axis=1)
+        self._sq_sv = np.einsum("ij,ij->i", self.SV, self.SV)
         self._scorer_cache = {}
 
     @classmethod
@@ -208,16 +208,27 @@ class DREGModel:
         `sqdist`/`np.exp`/`K @ coefs` calls, which measured as ~70% of this
         function's wall time running on effectively one core."""
         X_scaled = (X_raw - self.x_center) / self.x_scale
-        sq_x = np.sum(X_scaled**2, axis=1)
+        sq_x = np.einsum("ij,ij->i", X_scaled, X_scaled)
 
-        y_scaled = np.zeros(X_scaled.shape[0])
-        for start in range(0, self.n_sv, chunk):
-            end = min(start + chunk, self.n_sv)
-            sv_block = self.SV[start:end]
-            cross = X_scaled @ sv_block.T
-            _rbf_accumulate(
-                cross, sq_x, self._sq_sv[start:end], self.gamma, self.coefs[start:end], y_scaled
-            )
+        n_queries = X_scaled.shape[0]
+        y_scaled = np.zeros(n_queries)
+        if n_queries > 0 and self.n_sv > 0:
+            max_block = min(chunk, self.n_sv)
+            cross_flat = np.empty(n_queries * max_block, dtype=np.float64)
+            for start in range(0, self.n_sv, chunk):
+                end = min(start + chunk, self.n_sv)
+                width = end - start
+                sv_block = self.SV[start:end]
+                cross = cross_flat[: n_queries * width].reshape(n_queries, width)
+                np.matmul(X_scaled, sv_block.T, out=cross)
+                _rbf_accumulate(
+                    cross,
+                    sq_x,
+                    self._sq_sv[start:end],
+                    self.gamma,
+                    self.coefs[start:end],
+                    y_scaled,
+                )
         y_scaled -= self.rho
 
         return y_scaled * self.y_scale + self.y_center

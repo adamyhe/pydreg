@@ -8,6 +8,9 @@ windowOR literals below are hardcoded in the R source itself (not derived
 from a user-passed `depth` argument), so there is no `depth` parameter here.
 """
 
+import math
+from concurrent.futures import ThreadPoolExecutor
+
 import numba
 import numpy as np
 import pandas as pd
@@ -57,53 +60,71 @@ def _windowed_sums_from_fine(fine, phase, window, step):
     return _windowed_sums_numba(fine, off, ratio, n_bins)
 
 
-def _dedupe_centers(chrom_size, centers):
+def _dedupe_centers(chrom_size, centers, stride=1):
     """Sorted, deduplicated union of one chromosome's candidate center
-    arrays (from every OR/AND pass across every phase), via a
-    chromosome-sized boolean mask instead of
-    np.unique(np.concatenate(centers))'s comparison sort. Every candidate
-    is already bounded to [0, chrom_size) by construction (idx*WINDOW+
-    phase+WINDOW//2 never exceeds the phase-shifted fine array's own
-    bound -- see get_informative_positions), and np.nonzero on a 1D array
-    returns indices in increasing order by definition, so this gives
-    exactly the same sorted+deduplicated result as np.unique would, just
-    in O(chrom_size + n_candidates) instead of O(n_candidates log
-    n_candidates). ~3x faster on realistic synthetic data, where
-    candidates heavily overlap across the 9 phases (see
-    docs/PERF_LOG.md)."""
+    arrays (from every OR/AND pass across every phase), via a boolean mask
+    instead of np.unique(np.concatenate(centers))'s comparison sort. Every
+    candidate is already bounded to [0, chrom_size] by construction, and
+    when `stride > 1` (e.g. gcd(step, WINDOW_OR//2, WINDOW_AND//2) == 50 at
+    default step=50), every candidate is a multiple of `stride` so the mask
+    shrinks by `stride`x (e.g. ~5 MB instead of ~249 MB for chr1) and fits
+    in L3 cache. Marking each candidate array directly into `mask` also
+    avoids allocating a concatenated temporary."""
     if not centers:
         return np.array([], dtype=np.int64)
-    mask = np.zeros(chrom_size + 1, dtype=bool)
-    mask[np.concatenate(centers)] = True
-    return np.nonzero(mask)[0]
+    if stride <= 1:
+        mask = np.zeros(chrom_size + 1, dtype=bool)
+        for arr in centers:
+            if arr.size > 0:
+                mask[arr] = True
+        return np.nonzero(mask)[0]
+    mask = np.zeros(chrom_size // stride + 1, dtype=bool)
+    for arr in centers:
+        if arr.size > 0:
+            mask[arr // stride] = True
+    return np.nonzero(mask)[0] * stride
 
 
-def _scan_chrom(bw_plus, bw_minus, chrom, chrom_size, has_minus, phases, step):
+def _scan_chrom(bw_plus, bw_minus, chrom, chrom_size, has_minus, phases, step, pool=None):
     """Scans one chromosome for informative positions."""
     centers = []
     if has_minus:
-        from concurrent.futures import ThreadPoolExecutor
-
-        with ThreadPoolExecutor(max_workers=1) as pool:
+        if pool is not None:
             minus_future = pool.submit(
                 io.windowed_sum, bw_minus, chrom, 0, step, chrom_size
             )
             fine_plus = io.windowed_sum(bw_plus, chrom, 0, step, chrom_size)
             fine_minus = minus_future.result()
+        else:
+            with ThreadPoolExecutor(max_workers=1) as local_pool:
+                minus_future = local_pool.submit(
+                    io.windowed_sum, bw_minus, chrom, 0, step, chrom_size
+                )
+                fine_plus = io.windowed_sum(bw_plus, chrom, 0, step, chrom_size)
+                fine_minus = minus_future.result()
     else:
         fine_plus = io.windowed_sum(bw_plus, chrom, 0, step, chrom_size)
         fine_minus = None
 
+    # For WINDOW_OR, any phase >= WINDOW_OR with the same remainder modulo
+    # WINDOW_OR as an earlier phase tiles a strict subset of the exact same
+    # bins (e.g. at default step=50, WINDOW_OR=100, phases 100/200/300/400
+    # are shifted subsets of phase 0, and 150/250/350 of phase 50). Skipping
+    # already-covered remainders avoids 7/9 redundant OR passes bit-identically.
+    seen_or_mod = set()
     for phase in phases:
-        plus_or = _windowed_sums_from_fine(fine_plus, phase, WINDOW_OR, step)
-        if has_minus:
-            minus_or = np.abs(
-                _windowed_sums_from_fine(fine_minus, phase, WINDOW_OR, step)
-            )
-            idx = np.nonzero((plus_or + minus_or) > DEPTH_OR)[0]
-        else:
-            idx = np.nonzero(np.abs(plus_or) > DEPTH_OR)[0]
-        centers.append(idx * WINDOW_OR + phase + WINDOW_OR // 2)
+        or_mod = phase % WINDOW_OR
+        if or_mod not in seen_or_mod:
+            seen_or_mod.add(or_mod)
+            plus_or = _windowed_sums_from_fine(fine_plus, phase, WINDOW_OR, step)
+            if has_minus:
+                minus_or = np.abs(
+                    _windowed_sums_from_fine(fine_minus, phase, WINDOW_OR, step)
+                )
+                idx = np.nonzero((plus_or + minus_or) > DEPTH_OR)[0]
+            else:
+                idx = np.nonzero(np.abs(plus_or) > DEPTH_OR)[0]
+            centers.append(idx * WINDOW_OR + phase + WINDOW_OR // 2)
 
         if has_minus:
             plus_and = _windowed_sums_from_fine(fine_plus, phase, WINDOW_AND, step)
@@ -113,7 +134,8 @@ def _scan_chrom(bw_plus, bw_minus, chrom, chrom_size, has_minus, phases, step):
             idx = np.nonzero((plus_and > DEPTH_AND) & (minus_and > DEPTH_AND))[0]
             centers.append(idx * WINDOW_AND + phase + WINDOW_AND // 2)
 
-    all_centers = _dedupe_centers(chrom_size, centers)
+    stride = math.gcd(step, WINDOW_OR // 2, WINDOW_AND // 2)
+    all_centers = _dedupe_centers(chrom_size, centers, stride=stride)
     return pd.DataFrame({"chrom": chrom, "start": all_centers, "end": all_centers + 1})
 
 
@@ -144,18 +166,19 @@ def get_informative_positions(
     chroms = [c for c, size in plus_sizes.items() if size > MIN_CHROM_SIZE]
 
     rows = []
-    for chrom in tqdm(
-        chroms,
-        desc="scanning chromosomes",
-        unit="chrom",
-        disable=None if progress else True,
-    ):
-        rows.append(
-            _scan_chrom(
-                bw_plus, bw_minus, chrom, plus_sizes[chrom],
-                chrom in minus_sizes, phases, step,
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        for chrom in tqdm(
+            chroms,
+            desc="scanning chromosomes",
+            unit="chrom",
+            disable=None if progress else True,
+        ):
+            rows.append(
+                _scan_chrom(
+                    bw_plus, bw_minus, chrom, plus_sizes[chrom],
+                    chrom in minus_sizes, phases, step, pool=pool,
+                )
             )
-        )
 
     if not rows:
         return pd.DataFrame(columns=["chrom", "start", "end"])

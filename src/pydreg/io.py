@@ -8,6 +8,7 @@ themselves either way; they only ever receive already-open readers.
 
 import logging
 
+import numba
 import numpy as np
 from figwig import BigWigWriter
 
@@ -28,6 +29,20 @@ def set_reader_threads(n):
 _WINDOWED_SUM_CHUNK_BP = 5_000_000
 
 
+@numba.njit(cache=True, parallel=True)
+def _sum_tiles_numba(raw, window, out, out_offset):
+    """Sums each non-overlapping `window`-bp tile of `raw` (typically float32
+    from figwig) directly into float64 `out[out_offset:]` in one parallel
+    pass, avoiding a 40 MB float64 cast copy per 5M-bp chunk."""
+    n_bins = raw.shape[0] // window
+    for i in numba.prange(n_bins):
+        s = 0.0
+        base = i * window
+        for j in range(window):
+            s += np.float64(raw[base + j])
+        out[out_offset + i] = s
+
+
 def windowed_sum(bw, chrom, phase, window, chrom_size):
     """Exact literal sum of bw's signal in non-overlapping `window`-bp tiles
     starting at `phase`, tiling `[phase, phase + n_bins*window)`. Any trailing
@@ -36,24 +51,24 @@ def windowed_sum(bw, chrom, phase, window, chrom_size):
     docs/PLANNING.md). Returns an empty array if no full tile fits.
 
     Reads in chunks to bound transient memory: figwig returns raw
-    base-resolution values (no server-side binning like pybigtools had),
-    so a full-chromosome read would transiently allocate ~12 bytes per bp
-    (float32 raw + float64 cast). Chunking caps this at ~60 MB per call
-    regardless of chromosome size, which matters when infp scans many
-    chromosomes concurrently."""
+    base-resolution float32 values (no server-side binning like pybigtools
+    had), and _sum_tiles_numba widens and reduces directly into the float64
+    output buffer in one parallel pass without an intermediate float64 cast,
+    capping transient memory at ~20 MB per call regardless of chromosome
+    size."""
     n_bins = (chrom_size - phase) // window
     if n_bins <= 0:
         return np.zeros(0)
 
-    chunk_bins = _WINDOWED_SUM_CHUNK_BP // window
+    chunk_bins = max(1, _WINDOWED_SUM_CHUNK_BP // window)
+    result = np.empty(n_bins, dtype=np.float64)
     if n_bins <= chunk_bins:
         width = n_bins * window
         raw = bw.read([chrom], [phase], width=width, missing=0.0, n_jobs=_N_JOBS)
-        result = raw[0].astype(np.float64).reshape(n_bins, window).sum(axis=1)
+        _sum_tiles_numba(raw[0], window, result, 0)
         _check_finite_sums(result, chrom)
         return result
 
-    result = np.empty(n_bins, dtype=np.float64)
     offset = phase
     pos = 0
     remaining = n_bins
@@ -61,9 +76,7 @@ def windowed_sum(bw, chrom, phase, window, chrom_size):
         this_bins = min(remaining, chunk_bins)
         this_width = this_bins * window
         raw = bw.read([chrom], [offset], width=this_width, missing=0.0, n_jobs=_N_JOBS)
-        result[pos:pos + this_bins] = (
-            raw[0].astype(np.float64).reshape(this_bins, window).sum(axis=1)
-        )
+        _sum_tiles_numba(raw[0], window, result, pos)
         pos += this_bins
         offset += this_width
         remaining -= this_bins
@@ -269,20 +282,40 @@ def write_bed_gz(df, path, columns=None):
     return pysam.tabix_index(plain_path, preset="bed", force=True)
 
 
-def write_bigwig(path, sizes, df, value_col=None):
+def _is_sorted_bed(df, chrom_col, start_col):
+    n = len(df)
+    if n <= 1:
+        return True
+    chroms = df[chrom_col].to_numpy()
+    starts = df[start_col].to_numpy()
+    same_chrom = chroms[1:] == chroms[:-1]
+    if not np.all(starts[1:][same_chrom] >= starts[:-1][same_chrom]):
+        return False
+    diff_idx = np.flatnonzero(~same_chrom)
+    if diff_idx.size == 0:
+        return True
+    try:
+        return bool(np.all(chroms[diff_idx] < chroms[diff_idx + 1]))
+    except TypeError:
+        return False
+
+
+def write_bigwig(path, sizes, df, value_col=None, n_jobs=None):
     """Writes `df` (columns chrom, start, end, [value]) as a bigWig track at
     `path`. `value_col` names the value column if df has more than 3 columns
-    (defaults to the 4th column). Input is sorted by (chrom, start) first --
-    bigWig requires non-overlapping, sorted intervals."""
+    (defaults to the 4th column). Input is sorted by (chrom, start) first if
+    not already sorted -- bigWig requires non-overlapping, sorted intervals."""
     chrom_col, start_col, end_col = df.columns[0], df.columns[1], df.columns[2]
     if value_col is None:
         value_col = df.columns[3]
-    df = df.sort_values([chrom_col, start_col], kind="stable")
+    if not _is_sorted_bed(df, chrom_col, start_col):
+        df = df.sort_values([chrom_col, start_col], kind="stable")
 
-    with BigWigWriter(path, sizes, n_jobs=_N_JOBS) as bw:
+    writer_jobs = _N_JOBS if n_jobs is None else n_jobs
+    with BigWigWriter(path, sizes, n_jobs=writer_jobs) as bw:
         bw.write(
-            df[chrom_col].values,
-            df[start_col].astype(int).values,
-            df[value_col].astype(float).values,
-            ends=df[end_col].astype(int).values,
+            df[chrom_col].to_numpy(),
+            df[start_col].to_numpy().astype(int, copy=False),
+            df[value_col].to_numpy().astype(float, copy=False),
+            ends=df[end_col].to_numpy().astype(int, copy=False),
         )

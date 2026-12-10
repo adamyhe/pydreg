@@ -259,3 +259,75 @@ def test_call_peaks_seed_makes_probs_reproducible_across_cores(monkeypatch, rf_m
     # assertions above could hold for the wrong reason (a seed that never
     # reaches pmv_laplace at all).
     assert not np.allclose(serial["prob"].to_numpy(), other_seed["prob"].to_numpy())
+
+
+def test_find_gap_infp_handles_unsorted_multi_chrom_input():
+    df_sorted = pd.DataFrame(
+        {
+            "chrom": ["chr1", "chr1", "chr2", "chr2"],
+            "start": [1000, 1080, 2000, 2090],
+            "end": [1001, 1081, 2001, 2091],
+            "score": [0.3, 0.25, 0.35, 0.1],
+        }
+    )
+    df_unsorted = df_sorted.iloc[[2, 1, 3, 0]].reset_index(drop=True)
+
+    got_sorted = find_gap_infp(df_sorted, threshold=0.2)
+    got_unsorted = find_gap_infp(df_unsorted, threshold=0.2)
+    pd.testing.assert_frame_equal(got_sorted, got_unsorted)
+    assert set(got_sorted[got_sorted["chrom"] == "chr1"]["start"]) == {1030, 1050}
+    assert set(got_sorted[got_sorted["chrom"] == "chr2"]["start"]) == {2050}
+
+
+def test_is_sorted_by_chrom_start_detects_sorted_and_unsorted():
+    sorted_df = pd.DataFrame({"chrom": ["chr1", "chr1", "chr2"], "start": [10, 20, 5]})
+    assert peaks._is_sorted_by_chrom_start(sorted_df, "chrom", "start")
+
+    unsorted_start = pd.DataFrame({"chrom": ["chr1", "chr1", "chr2"], "start": [20, 10, 5]})
+    assert not peaks._is_sorted_by_chrom_start(unsorted_start, "chrom", "start")
+
+    non_contiguous = pd.DataFrame({"chrom": ["chr1", "chr2", "chr1"], "start": [10, 5, 20]})
+    assert not peaks._is_sorted_by_chrom_start(non_contiguous, "chrom", "start")
+
+
+def test_adjust_pvalues_all_methods_and_edge_cases():
+    # Known exact values verified against R stats::p.adjust() and statsmodels.
+    p = np.array([0.001, 0.01, 0.02, 0.05, 0.5])
+    np.testing.assert_allclose(
+        peaks._adjust_pvalues(p, "bonferroni"), [0.005, 0.05, 0.10, 0.25, 1.0]
+    )
+    np.testing.assert_allclose(
+        peaks._adjust_pvalues(p, "holm"), [0.005, 0.04, 0.06, 0.10, 0.5]
+    )
+    np.testing.assert_allclose(
+        peaks._adjust_pvalues(p, "simes-hochberg"), [0.005, 0.04, 0.06, 0.10, 0.5]
+    )
+    np.testing.assert_allclose(
+        peaks._adjust_pvalues(p, "fdr_bh"),
+        [0.005, 0.025, 0.03333333333333333, 0.0625, 0.5],
+    )
+    hommel = peaks._adjust_pvalues(p, "hommel")
+    assert np.all((hommel >= p) & (hommel <= 1.0))
+    # Edge cases: empty, single element, NaN propagation
+    assert peaks._adjust_pvalues(np.array([]), "fdr_bh").size == 0
+    np.testing.assert_allclose(peaks._adjust_pvalues(np.array([0.04]), "hommel"), [0.04])
+    assert np.all(np.isnan(peaks._adjust_pvalues(np.array([0.01, np.nan]), "fdr_bh")))
+
+
+def test_select_sig_peak_supports_all_r_method_aliases():
+    raw = pd.DataFrame(
+        {
+            "chr": ["chr1"] * 4,
+            "start": [100, 200, 300, 400],
+            "end": [150, 250, 350, 450],
+            "score": [0.9, 0.8, 0.7, 0.6],
+            "prob": [0.001, 0.01, -1.0, 0.8],
+            "original.mode": [125, 225, 325, 425],
+        }
+    )
+    for method in ("fdr", "BH", "BY", "bonferroni", "holm", "hochberg", "hommel", "none"):
+        sig = peaks.select_sig_peak(raw, pv_adjust=method, pv_threshold=0.05)
+        assert list(sig.columns) == ["chr", "start", "end", "score", "prob", "center"]
+        assert (sig["prob"] != -1).all()
+        assert (sig["prob"] <= 0.05).all()
+        assert len(sig) >= 1

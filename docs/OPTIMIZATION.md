@@ -194,7 +194,11 @@ each GPU call handles. Both default to 16,384.
   4,096 up to no batching at all, because this step is limited by memory
   speed, not by how often work is launched. Larger settings only use more
   GPU memory. 16,384 is the largest value that doesn't raise memory use;
-  the old default of 32,768 used about 45% more.
+  the old default of 32,768 used about 45% more. The GPU backends also
+  reuse the model's precomputed support-vector norms instead of squaring
+  the 831 MiB `SV` matrix on-device (saving ~831 MiB of VRAM / unified
+  memory), upload `SV` in chunks, and reuse a single `cross` workspace so
+  ragged tail chunks don't fragment CuPy's memory pool.
 - **Apple Silicon:** speed is flat up to about 32,768 but drops beyond
   that, up to 2x slower at very large settings. Very large settings can
   also crash, because Metal limits the size of any single buffer to about
@@ -306,16 +310,35 @@ on the machine.
 
 ## Smaller improvements
 
-- **Finding informative positions** is about 2x faster, after two slow
-  steps were replaced: a sort used only to remove duplicate positions, and
-  a NumPy sum that was inefficient for very short windows.
-- **Loading the model** takes about 2-2.7 s instead of 7-9 s. The model
-  file is now decompressed and read directly in memory, instead of through
-  a temporary file and a slow per-tensor reader. The loaded model is
-  bit-for-bit identical.
-- **Writing output files** happens in parallel, since the files don't
-  depend on each other. A large debugging-only output (a BED copy of the
-  per-position scores) was dropped.
+- **Finding informative positions** avoids 7 of 9 redundant 100bp-window
+  passes (whose tiles are exact shifted subsets of the first two phases),
+  uses a 50x smaller strided deduplication mask (~5 MB vs ~249 MB for
+  chr1), and sums 50bp bigWig tiles in one parallel compiled pass straight
+  from `float32` without a 40 MB `float64` cast per chunk.
+- **Loading the model** streams `.safetensors.zst` decompression straight
+  into a single buffer and exposes zero-copy NumPy views (avoiding a
+  duplicate 1.74 GB tensor copy and a 1.62 GiB temporary during norm
+  precomputation), and drops `safetensors` as a runtime dependency.
+- **Peak-calling preparation & memory lifetime:** `find_gap_infp`
+  deduplicates per chromosome via binary search instead of building a
+  multi-million-tuple Python set and `MultiIndex`, candidate slicing uses
+  single-pass chromosome boundaries and skips redundant multi-million-row
+  sorts, and `pipeline.run()` releases the SVR weights, initial position
+  table, and GPU memory pools once scoring finishes—before CPU peak
+  calling forks worker processes.
+- **Writing output files** runs both `.bed.gz` and `.bw` writes
+  concurrently in threads (both `pysam.tabix_index` and
+  `figwig.BigWigWriter` release the GIL), avoiding pickling the
+  multi-million-row score table across processes. A large debugging-only
+  output (a BED copy of the per-position scores) was dropped.
+- **Lighter default install:** `statsmodels` (replaced by SciPy's
+  `false_discovery_control` + pure NumPy) and `safetensors` are no longer
+  runtime dependencies, `scikit-learn` is an optional extra
+  (`pydreg[sklearn]`), and `zstandard` is skipped on Python 3.14+ in favor
+  of stdlib `compression.zstd`.
+
+For planned follow-up optimizations (such as `pmv_laplace` short-circuiting
+and slimming the `[gpu]` CUDA toolkit extra), see [`ROADMAP.md`](ROADMAP.md).
 
 ## Troubleshooting: "CUDA versions below 12 are not supported"
 

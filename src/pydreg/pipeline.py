@@ -5,9 +5,11 @@ the only one that wires pydreg.io/features/backend/models together and
 supplies peaks.py's score_fn callback.
 """
 
+import gc
 import logging
+import sys
 import time
-from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from functools import partial
 
@@ -160,6 +162,25 @@ def _resolve_query_chunk(scorer_backend, query_chunk=None):
     if query_chunk is not None:
         return query_chunk
     return backend.DEFAULT_QUERY_CHUNK[scorer_backend]
+
+
+def _release_gpu_memory(backend_name):
+    """Releases cached device allocations held by CuPy/MLX once scoring is
+    finished, freeing VRAM / unified memory before CPU-only peak calling."""
+    if backend_name == "cupy" and "cupy" in sys.modules:
+        try:
+            sys.modules["cupy"].get_default_memory_pool().free_all_blocks()
+        except Exception:
+            logger.debug("CuPy memory pool release failed", exc_info=True)
+    elif backend_name == "mlx" and "mlx.core" in sys.modules:
+        try:
+            mx = sys.modules["mlx.core"]
+            if hasattr(mx, "clear_cache"):
+                mx.clear_cache()
+            elif hasattr(mx, "metal") and hasattr(mx.metal, "clear_cache"):
+                mx.metal.clear_cache()
+        except Exception:
+            logger.debug("MLX cache release failed", exc_info=True)
 
 
 def _load_models(svr_model_path=None, rf_model_path=None):
@@ -322,6 +343,14 @@ def run(
         "0" if peak_broad is None else len(peak_broad),
     )
 
+    # Scoring is finished; drop the 1.62 GiB SVR weights, the initial
+    # infp_bed table, and any GPU scorer allocations before peak calling
+    # forks worker processes.
+    backend_used = scorer.backend
+    del infp_bed, score_fn, scorer, model
+    gc.collect()
+    _release_gpu_memory(backend_used)
+
     logger.info("calling peaks...")
     with _timed("calling peaks"):
         raw_peak, peak_bed = peaks.call_peaks(
@@ -375,15 +404,11 @@ def _write_outputs(out_prefix, bw_plus, dense_infp, raw_peak, peak_bed, cores=1)
     with every other, including the `.bed.gz`/`.bw` pairs that share
     score_bed/prob_bed as a read-only source.
 
-    Dispatched across two pools: `.bed.gz` writes via ThreadPoolExecutor
-    (pysam.tabix_index releases the GIL), bigWig writes via
-    ProcessPoolExecutor. figwig's writer is GIL-free so ThreadPoolExecutor
-    would also work, but ProcessPoolExecutor is kept for consistency with
-    the existing parallelism pattern. Falls back to serial bigWig writes
-    if process pools are unavailable (mirrors peaks.call_peaks's own
-    ProcessPoolExecutor fallback). `cores` is the same pipeline-wide
-    budget as everywhere else, split between the two pools rather than a
-    separate setting."""
+    Dispatched via ThreadPoolExecutor: both pysam.tabix_index and
+    figwig.BigWigWriter release the GIL, so running all writes in threads
+    avoids pickling the multi-million-row `infp_out` DataFrame across a
+    ProcessPoolExecutor pipe and avoids forking from a multi-threaded
+    process."""
     sizes = bw_plus.chrom_sizes
     chrom_col, start_col, end_col = dense_infp.columns[:3]
 
@@ -396,6 +421,10 @@ def _write_outputs(out_prefix, bw_plus, dense_infp, raw_peak, peak_bed, cores=1)
         label="informative/gap-filled positions",
     )
     bedgz_tasks = []
+    # Split figwig's internal compression threads across the concurrent
+    # bigWig writers so they share the pipeline-wide `cores` budget.
+    n_bw_tracks = 3 if (peak_bed is not None and len(peak_bed) > 0) else 1
+    bw_n_jobs = max(1, cores // min(cores, n_bw_tracks)) if cores > 1 else 1
     bigwig_tasks = [
         partial(
             io.write_bigwig,
@@ -403,6 +432,7 @@ def _write_outputs(out_prefix, bw_plus, dense_infp, raw_peak, peak_bed, cores=1)
             sizes,
             infp_out,
             value_col="score",
+            n_jobs=bw_n_jobs,
         ),
     ]
 
@@ -437,6 +467,7 @@ def _write_outputs(out_prefix, bw_plus, dense_infp, raw_peak, peak_bed, cores=1)
                 sizes,
                 score_bed,
                 value_col="score",
+                n_jobs=bw_n_jobs,
             )
         )
 
@@ -452,27 +483,14 @@ def _write_outputs(out_prefix, bw_plus, dense_infp, raw_peak, peak_bed, cores=1)
                 sizes,
                 prob_bed,
                 value_col="prob",
+                n_jobs=bw_n_jobs,
             )
         )
 
+    all_tasks = bigwig_tasks + bedgz_tasks
     with ThreadPoolExecutor(
-        max_workers=max(1, min(cores, len(bedgz_tasks)))
+        max_workers=max(1, min(cores, len(all_tasks)))
     ) as thread_pool:
-        thread_futures = [thread_pool.submit(task) for task in bedgz_tasks]
-
-        try:
-            with ProcessPoolExecutor(
-                max_workers=max(1, min(cores, len(bigwig_tasks)))
-            ) as process_pool:
-                process_futures = [process_pool.submit(task) for task in bigwig_tasks]
-                for future in process_futures:
-                    future.result()
-        except (OSError, NotImplementedError) as e:
-            logger.warning(
-                "parallel bigWig writing unavailable (%s); falling back to serial", e
-            )
-            for task in bigwig_tasks:
-                task()
-
-        for future in thread_futures:
+        futures = [thread_pool.submit(task) for task in all_tasks]
+        for future in futures:
             future.result()
