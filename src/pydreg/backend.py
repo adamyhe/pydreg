@@ -359,17 +359,25 @@ def _wrap_sklearn_like(dreg_model, sk_predict, backend_name, rtol=1e-4, atol=1e-
     sklearn (genuinely float64). build_scorer() passes the looser
     CUPY_SMOKE_TEST_ATOL for "cupy" specifically -- see that constant's
     comment for why (deliberately float32, not a bug)."""
+    x_center = dreg_model.x_center
+    x_scale = dreg_model.x_scale
+    y_scale = dreg_model.y_scale
+    y_center = dreg_model.y_center
+    # Hold a reference to dreg_model only until the first-batch smoke test
+    # succeeds; dropping it afterward lets pipeline.run() free the 1.62 GiB
+    # host float64 SV matrix on GPU backends before densification begins.
+    validation_model = dreg_model
     validated = False
 
     def predict_fn(X):
-        nonlocal validated
-        X_scaled = (X - dreg_model.x_center) / dreg_model.x_scale
+        nonlocal validated, validation_model
+        X_scaled = (X - x_center) / x_scale
         y_scaled = np.asarray(sk_predict(X_scaled))
-        y = y_scaled * dreg_model.y_scale + dreg_model.y_center
+        y = y_scaled * y_scale + y_center
 
         if not validated:
             sample = X[: min(len(X), 8)]
-            reference = dreg_model.predict(sample)
+            reference = validation_model.predict(sample)
             candidate = np.asarray(y[: len(sample)], dtype=float)
             if (
                 candidate.shape != reference.shape
@@ -383,13 +391,14 @@ def _wrap_sklearn_like(dreg_model, sk_predict, backend_name, rtol=1e-4, atol=1e-
                 )
                 detail = ""
                 if backend_name != "sklearn" and candidate.shape == reference.shape:
-                    detail = _sklearn_cross_check_detail(dreg_model, sample, reference)
+                    detail = _sklearn_cross_check_detail(validation_model, sample, reference)
                 raise BackendUnavailable(
                     f"{backend_name} backend predictions do not match the NumPy reference "
                     f"on a first-batch smoke test (max_abs_diff={max_abs:.6g}){detail}; "
                     "use --backend numpy until this backend conversion is fixed"
                 )
             validated = True
+            validation_model = None
         return y
 
     return predict_fn
@@ -522,14 +531,30 @@ def _build_cupy_predict_fn(dreg_model, sv_chunk=16_384, tf32=False):
     import cupy as cp
 
     compute_type, tf32_in_effect = _configure_cupy_tf32(tf32)
-    SV = cp.asarray(dreg_model.SV, dtype=cp.float32)
+    n_sv = dreg_model.n_sv
+    # Upload SV in chunks into a preallocated device buffer so casting from
+    # float64 doesn't allocate a transient 831 MiB float32 copy on the host.
+    SV = cp.empty(dreg_model.SV.shape, dtype=cp.float32)
+    for start in range(0, n_sv, sv_chunk):
+        end = min(start + sv_chunk, n_sv)
+        SV[start:end] = cp.asarray(dreg_model.SV[start:end], dtype=cp.float32)
     coefs = cp.asarray(dreg_model.coefs, dtype=cp.float32)
-    sq_sv = cp.sum(SV**2, axis=1)
+    # Reuse the float64 row-norm squares already computed on DREGModel rather
+    # than running cp.sum(SV**2, axis=1), which previously allocated an extra
+    # 831 MiB SV**2 temporary in CuPy's memory pool (accounting for ~45% of
+    # the observed pre-kernel VRAM floor).
+    sq_sv_host = getattr(dreg_model, "_sq_sv", None)
+    if sq_sv_host is None:
+        sq_sv_host = np.einsum("ij,ij->i", dreg_model.SV, dreg_model.SV)
+    sq_sv = cp.asarray(sq_sv_host, dtype=cp.float32)
     gamma = np.float32(dreg_model.gamma)
     rho = dreg_model.rho
-    n_sv = dreg_model.n_sv
 
     _rbf_gemv = cp.RawKernel(_RBF_GEMV_SRC, "pydreg_rbf_gemv")
+    # Single flat workspace reused across chunks (including ragged tail
+    # chunks and smaller final query batches) to avoid CuPy memory-pool
+    # fragmentation from allocating differently-sized cross matrices.
+    cross_buf = None
 
     def predict(X_scaled):
         # cupy's compute type is process-wide; apply this scorer's for the
@@ -542,17 +567,24 @@ def _build_cupy_predict_fn(dreg_model, sv_chunk=16_384, tf32=False):
             _set_cupy_compute_type(previous)
 
     def _predict(X_scaled):
+        nonlocal cross_buf
         X = cp.asarray(X_scaled, dtype=cp.float32)
         n = X.shape[0]
         sq_x = cp.sum(X**2, axis=1)
         y_scaled = cp.zeros(n, dtype=cp.float64)
-        if n == 0:
+        if n == 0 or n_sv == 0:
             return cp.asnumpy(y_scaled)
+        max_width = min(sv_chunk, n_sv)
+        needed = n * max_width
+        if cross_buf is None or cross_buf.size < needed:
+            cross_buf = cp.empty(needed, dtype=cp.float32)
         for start in range(0, n_sv, sv_chunk):
             end = min(start + sv_chunk, n_sv)
-            # The kernel indexes cross as dense row-major; ascontiguousarray
-            # is a no-op for cuBLAS's C-ordered output but guards the layout.
-            cross = cp.ascontiguousarray(X @ SV[start:end].T)
+            width = end - start
+            # Reshaping a prefix of the 1D buffer guarantees a dense
+            # C-contiguous (n, width) view for both cuBLAS and the RawKernel.
+            cross = cross_buf[: n * width].reshape(n, width)
+            cp.matmul(X, SV[start:end].T, out=cross)
             _rbf_gemv(
                 (n,),
                 (_RBF_GEMV_THREADS,),
@@ -562,7 +594,7 @@ def _build_cupy_predict_fn(dreg_model, sv_chunk=16_384, tf32=False):
                     sq_sv[start:end],
                     coefs[start:end],
                     gamma,
-                    np.int32(end - start),
+                    np.int32(width),
                     y_scaled,
                 ),
             )
@@ -670,7 +702,12 @@ def _build_mlx_predict_fn(dreg_model, sv_chunk=16_384, tf32=False):
     tf32_in_effect = _configure_mlx_tf32(tf32)
     SV = mx.array(dreg_model.SV, dtype=mx.float32)
     coefs = mx.array(dreg_model.coefs, dtype=mx.float32)
-    sq_sv = mx.sum(SV**2, axis=1)
+    # Reuse DREGModel._sq_sv instead of mx.sum(SV**2, axis=1) to avoid
+    # allocating an extra 831 MiB SV**2 temporary in unified memory.
+    sq_sv_host = getattr(dreg_model, "_sq_sv", None)
+    if sq_sv_host is None:
+        sq_sv_host = np.einsum("ij,ij->i", dreg_model.SV, dreg_model.SV)
+    sq_sv = mx.array(sq_sv_host, dtype=mx.float32)
     gamma = mx.array([dreg_model.gamma], dtype=mx.float32)
     rho = dreg_model.rho
     n_sv = dreg_model.n_sv
@@ -795,7 +832,9 @@ def build_scorer(dreg_model, backend=None, cupy_sv_chunk=None, mlx_sv_chunk=None
         try:
             sk_model = to_sklearn_svr(dreg_model)
         except ModuleNotFoundError as e:
-            raise BackendUnavailable("scikit-learn is not installed") from e
+            raise BackendUnavailable(
+                "scikit-learn is not installed (pip install 'pydreg[sklearn]')"
+            ) from e
         predict_fn = _wrap_sklearn_like(dreg_model, sk_model.predict, "sklearn")
 
     else:  # numpy

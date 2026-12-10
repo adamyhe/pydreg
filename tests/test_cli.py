@@ -79,3 +79,23 @@ def test_skip_input_check_flag(monkeypatch):
         monkeypatch, ["plus.bw", "minus.bw", "out", "--skip-input-check"]
     )
     assert kwargs["check_input"] is False
+
+
+def test_cli_lazy_import_matches_stats_default_and_skips_heavy_imports():
+    import subprocess
+    import sys
+
+    assert cli._DEFAULT_PMV_LAPLACE_TAIL_TOL == stats.PMV_LAPLACE_FAST_TAIL_TOL
+
+    # Importing pydreg.cli and running --help in a clean interpreter must not
+    # pull in heavy runtime dependencies (scipy, numba, pandas).
+    code = (
+        "import sys, pydreg.cli\n"
+        "try:\n"
+        "    pydreg.cli.main(['--help'])\n"
+        "except SystemExit:\n"
+        "    pass\n"
+        "loaded = [m for m in ('scipy', 'numba', 'pandas') if m in sys.modules]\n"
+        "assert not loaded, f'unexpected eager imports: {loaded}'\n"
+    )
+    subprocess.run([sys.executable, "-c", code], check=True, capture_output=True)

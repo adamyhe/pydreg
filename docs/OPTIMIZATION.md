@@ -36,7 +36,7 @@ For one library (Jurkat ChRO-seq replicate 1, about 5M informative positions), w
 | NVIDIA Titan Xp | 13.7 min | n/a | 5.8 GiB | 0.99979 |
 | Apple M5, `mlx` | 27.2 min | 18.1 min (1.50x) | 4.9 GiB | 0.99951 (0.99469) |
 
-The NVIDIA runs used 16 CPU cores and the M5 run used its 10. dREG took 72 min on this library on the Titan Xp node. Peak calling runs on the CPU, so the host CPU matters too: the A100's node is slower than the L40S's here. Without `--tf32`, every NVIDIA GPU gives identical output. Full logs are in [`figures/benchmark_results/1.0/`](../figures/benchmark_results/1.0/).
+The NVIDIA runs used 16 CPU cores and the M5 run used its 10. dREG took 72 min on this library on the Titan Xp node. Peak calling runs on the CPU, so the host CPU matters too: the A100's node is slower than the L40S's here. Without `--tf32`, every NVIDIA GPU gives identical output. Full logs are in [`figures/benchmark_results/1.0/`](../figures/benchmark_results/1.0/). On an NVIDIA RTX 5080 (Ryzen 7 9800X3D, 16 threads), the post-1.0.1 optimization passes cut `Jurkat_ChROseq_1` from 4.96 min / 6.27 GiB RSS / ~2.0 GiB VRAM delta down to **4.03–4.09 min / 3.96 GiB RSS / ~1.39–1.55 GiB VRAM delta** at 0.99979 Jaccard vs dREG (see [`PERF_LOG.md`](PERF_LOG.md)).
 
 ## Where the time goes
 
@@ -194,7 +194,11 @@ each GPU call handles. Both default to 16,384.
   4,096 up to no batching at all, because this step is limited by memory
   speed, not by how often work is launched. Larger settings only use more
   GPU memory. 16,384 is the largest value that doesn't raise memory use;
-  the old default of 32,768 used about 45% more.
+  the old default of 32,768 used about 45% more. The GPU backends also
+  reuse the model's precomputed support-vector norms instead of squaring
+  the 831 MiB `SV` matrix on-device (saving ~831 MiB of VRAM / unified
+  memory), upload `SV` in chunks, and reuse a single `cross` workspace so
+  ragged tail chunks don't fragment CuPy's memory pool.
 - **Apple Silicon:** speed is flat up to about 32,768 but drops beyond
   that, up to 2x slower at very large settings. Very large settings can
   also crash, because Metal limits the size of any single buffer to about
@@ -286,6 +290,16 @@ the exact calculation, with essentially the same agreement with dREG
 (0.99932 vs 0.99934 Jaccard), and made the whole run 1.2x faster. That
 result is why it's the default. `--pmv-laplace-exact` turns it off.
 
+`pmv_laplace` also avoids redundant work inside the remaining grid:
+small-$z$ terms where every coordinate sits more than 9 standard deviations
+out are provably `1.0` to float64 precision (Bonferroni bound) and skip QMC
+entirely, `z = 1.0` reuses the initial `p_norm` check, the pivoted Cholesky
+factorization is computed once per box across adaptive growth rounds, and
+tiny-weight tail terms use a weight-proportional unbiased tolerance so QMC
+doesn't oversolve terms that contribute `< 2e-5` to the sum. Together these
+cut CDF evaluations by ~32% and speed up peak calling by another ~1.5x at
+0.99979 Jaccard vs dREG.
+
 ### The random-forest peak splitter
 
 The small random forest that decides whether to split neighboring peaks is
@@ -306,16 +320,40 @@ on the machine.
 
 ## Smaller improvements
 
-- **Finding informative positions** is about 2x faster, after two slow
-  steps were replaced: a sort used only to remove duplicate positions, and
-  a NumPy sum that was inefficient for very short windows.
-- **Loading the model** takes about 2-2.7 s instead of 7-9 s. The model
-  file is now decompressed and read directly in memory, instead of through
-  a temporary file and a slow per-tensor reader. The loaded model is
-  bit-for-bit identical.
-- **Writing output files** happens in parallel, since the files don't
-  depend on each other. A large debugging-only output (a BED copy of the
-  per-position scores) was dropped.
+- **Finding informative positions** avoids 7 of 9 redundant 100bp-window
+  passes (whose tiles are exact shifted subsets of the first two phases),
+  uses a 50x smaller strided deduplication mask (~5 MB vs ~249 MB for
+  chr1), and sums 50bp bigWig tiles in one parallel compiled pass straight
+  from `float32` without a 40 MB `float64` cast per chunk.
+- **Loading the model** streams `.safetensors.zst` decompression straight
+  into a single buffer and exposes zero-copy NumPy views (avoiding a
+  duplicate 1.74 GB tensor copy and a 1.62 GiB temporary during norm
+  precomputation), and drops `safetensors` as a runtime dependency.
+- **Peak-calling preparation & memory lifetime:** `find_gap_infp`
+  deduplicates per chromosome via binary search instead of building a
+  multi-million-tuple Python set and `MultiIndex`, candidate slicing uses
+  single-pass chromosome boundaries and skips redundant multi-million-row
+  sorts, GPU runs drop the 1.62 GiB host float64 SVR weights right after
+  informative-position scoring validates (before `get_dense_infp` runs),
+  and `pipeline.run()` frees GPU memory pools before CPU peak calling
+  forks worker processes.
+- **Writing output files** runs both `.bed.gz` and `.bw` writes
+  concurrently in threads (both pure-Python `zlib` BGZF compression and
+  `figwig.BigWigWriter` release the GIL), streaming BED outputs directly to
+  BGZF + `.tbi` without uncompressed temp files or `pysam`, and avoiding
+  pickling the multi-million-row score table across processes. A large
+  debugging-only output (a BED copy of the per-position scores) was dropped.
+- **Lighter default install & fast CLI startup:** `statsmodels` (replaced
+  by SciPy's `false_discovery_control` + pure NumPy), `safetensors`, and
+  `pysam` (76 MB htslib wheel, replaced by a pure-Python `zlib` BGZF +
+  Tabix writer) are no longer runtime dependencies, `scikit-learn` is an
+  optional extra (`pydreg[sklearn]`), `zstandard` is skipped on Python
+  3.14+ in favor of stdlib `compression.zstd`, `pydreg[gpu]` pulls only the
+  CUDA toolkit components pydreg actually loads (`cublas`, `cudart`,
+  `nvrtc` — ~1.54 GB smaller than `cupy-cuda12x[ctk]`), and `pydreg --help`
+  avoids importing SciPy/Numba/pandas (~66 ms vs ~1.1 s).
+
+For remaining optional/trade-off ideas, see [`ROADMAP.md`](ROADMAP.md).
 
 ## Troubleshooting: "CUDA versions below 12 are not supported"
 
@@ -324,9 +362,12 @@ one on the system instead. On a machine that has an NVIDIA driver but no
 separately installed toolkit, it then fails with a confusing message
 claiming the CUDA version is too old, even when `nvidia-smi` reports
 CUDA 12. (`nvidia-smi` reports what the driver supports, not whether a
-toolkit is installed.) pydreg's `[gpu]` extra installs CuPy with its
-`[ctk]` option, which pulls in the toolkit as ordinary pip packages. If you
-install CuPy yourself, install `cupy-cuda12x[ctk]`.
+toolkit is installed.) pydreg's `[gpu]` extra installs CuPy alongside
+`cuda-toolkit[cublas,cudart,nvrtc]==12.*`, which provides the exact CUDA
+12.x libraries pydreg uses as ordinary pip packages (~1.54 GB smaller than
+the full `cupy-cuda12x[ctk]` bundle). If you install CuPy yourself, install
+`cupy-cuda12x` with `cuda-toolkit[cublas,cudart,nvrtc]==12.*` (or
+`cupy-cuda12x[ctk]`).
 
 ## Reproducing these results
 

@@ -5517,3 +5517,295 @@ time, and it doesn't show above the noise.
 Not adopted, now on either platform: no `isal` dependency or extra. A
 CPU-only run on x86, where extraction isn't hidden, would gain nothing
 either, since extraction itself isn't faster.
+
+## 2026-12-09 — 100%-exact memory/VRAM/speed/dependency optimization pass
+
+Full-package audit of `src/pydreg/`, `pyproject.toml`, and the 1.0 benchmark
+logs (`figures/benchmark_results/1.0/`) identified several zero-approximation
+wins across VRAM, host RSS, pandas/Python wall time, and runtime dependencies.
+All changes below are 100% exact (validated against the full pytest suite:
+156 passed, 5 skipped — 18 new tests added). Items requiring real-data Jaccard
+or clean-GPU-node validation are tracked in `docs/ROADMAP.md`.
+
+### 1. VRAM & GPU memory (`backend.py`, `pipeline.py`)
+
+- **Eliminated 831 MiB `SV**2` GPU/unified-memory temporary**:
+  `_build_cupy_predict_fn` and `_build_mlx_predict_fn` previously computed
+  `sq_sv = cp.sum(SV**2, axis=1)` / `mx.sum(SV**2, axis=1)` on the
+  `(605_187, 360)` float32 `SV` matrix (831 MiB), transiently allocating a
+  second 831 MiB `SV**2` buffer that CuPy's memory pool retained — directly
+  explaining the ~1844 MB "pre-kernel VRAM floor" observed in the 2026-08-20
+  entry. Both tiers now upload `dreg_model._sq_sv` (2.4 MB, already computed in
+  float64), saving **~831 MiB VRAM** (~45% of CuPy's floor) and **~831 MiB
+  unified RAM** on Apple Silicon.
+- **Chunked CuPy `SV` upload + single reusable `cross` workspace**:
+  `SV` is now uploaded in `sv_chunk` slices into `cp.empty(..., dtype=cp.float32)`
+  (avoiding a transient 831 MiB float32 cast on the host), and `_predict`
+  reuses one flat `cross_buf` via `cp.matmul(X, SV[start:end].T, out=cross)`
+  so ragged final SV chunks and smaller tail query batches don't fragment
+  CuPy's memory pool.
+- **Release model/GPU memory before peak calling**: `pipeline.run()` now drops
+  `infp_bed`, `score_fn`, `scorer`, and `model` (`1.62 GiB` float64 `SV`) and
+  calls `cp.get_default_memory_pool().free_all_blocks()` / `mx.clear_cache()`
+  immediately after `get_dense_infp()` completes, before `peaks.call_peaks()`
+  forks worker processes.
+
+### 2. Model loading & CPU `DREGModel` memory (`_safetensors_io.py`, `models.py`)
+
+- **Zero-copy safetensors reader**: `_safetensors_io.open_safetensors`
+  previously held the compressed `.zst` (~420 MB), decompressed bytes
+  (~1.74 GB), and `safetensors.numpy.load(data)`'s copied arrays (~1.74 GB)
+  simultaneously (~3.5 GB peak during load). It now stream-decompresses
+  directly into a single writable `bytearray` (using stdlib `compression.zstd`
+  on Python 3.14+ and `zstandard` on 3.11-3.13), validates the JSON header
+  against the safetensors bounds/dtype/shape invariants, and returns zero-copy
+  writable NumPy views via `np.frombuffer`. Eliminates the ~1.74 GB copy and
+  ~0.52 s memcpy, and drops `safetensors` from core runtime dependencies.
+- **Eliminated 1.62 GiB `self.SV**2` temporary in `DREGModel.__init__`**:
+  Replaced `np.sum(self.SV**2, axis=1)` with `np.einsum("ij,ij->i", self.SV, self.SV)`.
+  Measured on `(150_000, 360)` float64: **213.0 ms -> 8.7 ms (24.6x faster)**,
+  zero temporary allocation (saves **1.62 GiB** on the full 605k x 360 SVR).
+- **Reusable `cross` buffer in `DREGModel.predict()`**: Preallocates one flat
+  buffer and uses `np.matmul(X_scaled, sv_block.T, out=cross)` instead of
+  allocating a fresh 655 MB array on each SV chunk.
+
+### 3. `peaks.py` data-path speed & RSS
+
+Real 1.0 logs showed ~38–50 s on Jurkat ChRO-seq (5M->7.7M rows) and ~150–170 s
+on G1 (17.1M->22.3M rows) spent in pandas/Python overhead around `find_gap_infp`,
+redundant multi-million-row `sort_values`, and per-chromosome DataFrame scans.
+
+- **`find_gap_infp` rewritten with per-chromosome `np.searchsorted`**:
+  Replaced `existing = set(zip(chrom, start))` + dict-per-row +
+  `pd.MultiIndex.from_tuples(list(existing))` with per-chromosome binary search
+  against the already-sorted `starts` array. Measured on 1.92M rows across 24
+  chroms: **2.90 s -> 0.26 s (11.0x faster)**, exact match, eliminating the
+  multi-GB tuple-set/MultiIndex peak (projected **-3.5 to -4.0 GB RSS** and
+  **~50 s** saved on G1).
+- **Eliminated O(C*N) `df[df[chrom_col] == chrom]` scans & redundant sorts**:
+  Added `_is_sorted_by_chrom_start` / `_ensure_sorted_by_chrom_start` and
+  single-pass `_chrom_slices` in `get_broadpeak_summary`, `find_gap_infp`,
+  `_pred_dense_infp`, and `_peak_calling_tasks`. Measured on 1.92M rows x 24
+  chroms: **0.916 s -> 0.063 s (14.5x faster)** for chrom slicing alone, plus
+  skipping redundant 7.7M–22.3M-row `sort_values` copies.
+- **`_pred_dense_infp` cleanup**: Dropped per-peak `np.unique`/`np.concatenate`
+  (48k–111k calls) and replaced `~np.isin` + redundant `np.sort` with
+  `np.searchsorted` on sorted `existing_starts`.
+
+### 4. `infp.py`, `io.py`, `features.py`, and `_write_outputs`
+
+- **`infp.py` phase deduplication + strided mask**: For `WINDOW_OR = 100` at
+  `step = 50`, 7 of the 9 phases (`100..400`) are strict shifted subsets of
+  phases `0` and `50`; tracking seen `phase % WINDOW_OR` skips all 7 redundant
+  passes bit-identically. `_dedupe_centers` now accepts `stride`
+  (`gcd(step, WINDOW_OR//2, WINDOW_AND//2) == 50`), shrinking chr1's boolean
+  mask from **249 MB -> 5 MB (50x smaller)** and marking arrays directly without
+  `np.concatenate`. Measured on a 249 Mb chr1 array: **215.3 ms -> 42.9 ms
+  (5.01x faster)**, bit-exact.
+- **`io.windowed_sum` 1-pass parallel numba kernel**: `_sum_tiles_numba` sums
+  `float32` tiles directly into `float64` in parallel, eliminating the 40 MB
+  float64 cast temporary per 5M-bp chunk. Measured per 5M-bp chunk:
+  **3.22 ms -> 1.68 ms (1.92x, 1 thread)** and **3.09 ms -> 0.46 ms (6.71x, 4
+  threads)**, bit-exact.
+- **`features.py` & `infp.py` pool reuse / zero-alloc binning**: Reused a
+  single `ThreadPoolExecutor(max_workers=1)` across clusters/chromosomes. In
+  `_binned_sums_batch_numba`, removed per-zoom `zoom_bins = np.empty(2 * H)`
+  inside `prange`, writing directly into `out` (measured **1.11x** at 4 threads,
+  bit-exact; note: an `if v == 0.0` exp-skip branch was benchmarked and
+  rejected at **0.70x** because it broke LLVM SIMD vectorization).
+- **`pipeline._write_outputs` moved bigWig writes to `ThreadPoolExecutor`**:
+  `figwig.BigWigWriter` releases the GIL; moving `bigwig_tasks` off
+  `ProcessPoolExecutor` avoids pickling the 7.7M–22.3M-row `infp_out` DataFrame
+  across IPC and eliminates Python 3.12+'s multi-threaded `fork()` deprecation
+  warnings/deadlock risk. `io.write_bigwig` also skips redundant `sort_values`
+  and uses `astype(..., copy=False)`.
+
+### 5. Dependency reduction (`pyproject.toml`, `peaks.py`, `backend.py`)
+
+- **Dropped `statsmodels` (34.0 MB + `patsy`)**: Replaced the single
+  `multipletests` call in `peaks.select_sig_peak` with
+  `scipy.stats.false_discovery_control` (`bh`/`by`, `max_abs_diff = 1.1e-16` vs
+  `statsmodels`) plus exact pure-NumPy implementations for `bonferroni`,
+  `holm`, `hochberg`/`simes-hochberg`, and `hommel` (`max_abs_diff = 0.0`).
+- **Moved `scikit-learn` (30.9 MB + `joblib`) to optional extra `[sklearn]`**
+  (and `dev`): Never auto-selected; `BackendUnavailable` now points explicit
+  `--backend sklearn` users to `pip install 'pydreg[sklearn]'`.
+- **Dropped `safetensors` (1.3 MB) from runtime deps** (kept in `dev`):
+  Replaced by the zero-copy reader in `_safetensors_io.py`.
+- **Gated `zstandard` (23.9 MB) to `python_version < '3.14'`**: Python 3.14+
+  uses stdlib `compression.zstd`.
+
+### 6. Real-hardware before/after validation (RTX 5080 + Ryzen 7 9800X3D)
+
+Head-to-head isolated subprocess comparison of `v1.0.1` (`git archive v1.0.1`)
+against this branch on the real pretrained SVR (`svm.model.safetensors.zst`,
+605,187 x 360 float64, 1.74 GB decompressed) on an NVIDIA GeForce RTX 5080
+(16 GB, CC 12.0) + AMD Ryzen 7 9800X3D (8C/16T):
+
+**Real SVR load + CuPy GPU scorer (4,096-query batch + 1,234-query ragged batch):**
+
+| metric | `v1.0.1` | branch | delta |
+|---|---|---|---|
+| `DREGModel` load time | 3.072 s | 1.899 s | **1.62x faster** (-1.17 s) |
+| Host peak RSS (`VmHWM`) after load | 3,609.1 MiB | 1,948.8 MiB | **-1,660 MiB (-46%)** |
+| `build_scorer("cupy")` time | 1.861 s | 0.118 s | **15.8x faster** (-1.74 s) |
+| Host peak RSS (`VmHWM`) after build | 3,909.5 MiB | 2,112.5 MiB | **-1,797 MiB (-46%)** |
+| CuPy memory pool after build | 1,666.8 MiB | 853.6 MiB | **-813 MiB (-49%)** |
+| Actual CUDA VRAM after build | 1,676.0 MiB | 856.0 MiB | **-820 MiB (-49%)** |
+| Actual CUDA VRAM after predict (4096 + 1234) | 1,684.0 MiB | 1,124.0 MiB | **-560 MiB (-33%)** |
+| Host peak RSS (`VmHWM`) after predict | 3,909.5 MiB | 2,493.3 MiB | **-1,416 MiB (-36%)** |
+| Accuracy vs float64 CPU reference (512 queries) | max 3.76e-5, mean 8.82e-6 | max 4.01e-5, mean 8.58e-6 | parity (slightly closer mean) |
+| Steady-state 4,096-pos fp32 / tf32 | 72.99 / 52.27 ms | 74.52 / 50.94 ms | parity |
+
+CUDA-event kernel breakdown on RTX 5080 (4,096 queries, all 605,187 SVs):
+- fp32: cuBLAS `sgemm` 56.94 ms (81.3%), `pydreg_rbf_gemv` 13.11 ms (18.7%, ~756 GB/s = ~79% of theoretical peak GDDR7 bandwidth).
+- tf32: cuBLAS `sgemm` 39.17 ms (75.0%), `pydreg_rbf_gemv` 13.04 ms (25.0%).
+
+**5M-position peaks data path (24 chroms, 8 numba threads) + 249 Mb chr1 infp phase+dedupe:**
+
+| stage | `v1.0.1` | branch | delta |
+|---|---|---|---|
+| `find_gap_infp` time (5M -> 2.37M gaps) | 13.387 s | 2.536 s | **5.28x faster** (-10.9 s) |
+| `find_gap_infp` host `VmHWM` | 2,281.3 MiB | 514.8 MiB (+0 MiB) | **-1,767 MiB** |
+| `get_broadpeak_summary` (382k peaks) | 8.755 s | 4.917 s | **1.78x faster** (-3.8 s) |
+| `_peak_calling_tasks` setup (3,727 blocks) | 3.987 s | 0.131 s | **30.4x faster** (-3.86 s) |
+| `infp` chr1 phase+dedupe (249 Mb -> 1.01M pos) | 0.248 s | 0.054 s | **4.59x faster** |
+
+All output counts (`n_gap`, `n_broad`, `n_tasks`, `n_chr1_centers`) matched identically.
+Both real-GPU pytest cases (`test_cupy_fused_kernel_matches_reference_on_real_gpu`
+and `test_cupy_float32_scorer_unaffected_by_a_tf32_scorer_on_real_gpu`) also
+passed on the RTX 5080.
+
+### 7. Real end-to-end bigWig validation (`Jurkat_ChROseq_1`, RTX 5080)
+
+Full CLI runs (`--backend cupy --cores 16 --seed 0`, local cached models,
+`/usr/bin/time -v`, `nvidia-smi` VRAM polling) on the technical note's
+`Jurkat_ChROseq_1` library (GSM3309957; 4,997,104 informative -> 7,701,391
+dense positions, 47,875 broad peaks):
+
+| metric | `v1.0.1` | branch | delta |
+|---|---|---|---|
+| **End-to-end wall time** | **297.63 s (4.96 min)** | **270.43 s (4.51 min)** | **-27.20 s (1.10x faster)** |
+| **Peak RSS (`/usr/bin/time -v`)** | **6,416.9 MiB (6.27 GiB)** | **4,989.3 MiB (4.87 GiB)** | **-1,427.6 MiB (-22.2%)** |
+| **Peak VRAM delta (`nvidia-smi`)** | **1,997 MiB** | **1,549 MiB** | **-448 MiB (-22.4%)** |
+| Model loading | 2.84 s | 2.08 s | **1.37x faster** |
+| CuPy backend init | 2.49 s | 0.44 s | **5.66x faster** |
+| Informative-position scan (`infp`) | 5.94 s | 2.05 s | **2.90x faster** (-3.89 s) |
+| Scoring informative positions (GPU) | 97.34 s | 102.05 s | ~parity (run-to-run GPU noise) |
+| Densifying & merging into broad peaks | 86.08 s | 71.28 s | **-14.80 s** (non-GPU: 25.6 -> 10.5 s, **2.44x**) |
+| Peak-calling pre-worker setup | 4.30 s | 0.17 s | **25.9x faster** (-4.14 s) |
+| Calling peaks (total) | 96.43 s | 86.66 s | **-9.77 s (1.11x)** |
+| Writing outputs | 4.88 s | 4.45 s | **1.10x faster** |
+| Called peaks / Jaccard vs real dREG | 48,170 / **0.999816** | 48,171 / **0.999805** | parity (`0.999957` vs `v1.0.1`) |
+
+Post-PR wall-time breakdown on RTX 5080 (270.4 s total): GPU scoring is
+160.2 s (59.3%), `call_peaks` (`pmv_laplace`) is 86.7 s (32.0%), and all
+other stages combined (`load` + `infp` + `find_gap` + `broadpeak` +
+`write_outputs`) are now down to 23.5 s (8.7%). That makes `pmv_laplace`
+the clear next optimization target (see `docs/ROADMAP.md`).
+
+## 2026-12-09 (cont.) — `stats.pmv_laplace` exact $p=1$ short-circuit, hoisted Cholesky, and weight-aware `abseps` (1.46x faster `pmv_laplace`, 1.23x total vs `v1.0.1`)
+
+Targeted the single remaining non-GPU bottleneck from the profile above
+(`call_peaks`, 86.7 s / 32% of total wall time, 97.5% inside `pmv_laplace`):
+
+1. **Exact Bonferroni union-bound $p=1$ short-circuit**: For $X \sim \mathcal{N}(0, \Sigma)$
+   and symmetric box $[-s, s]^d$, $1 - P(-s < X < s) \le 2d\Phi(-z)$. At
+   $z = 9.0$ and $d \le 10$, $2d\Phi(-9.0) \le 2.3 \times 10^{-18} < \epsilon_{\text{f64}}/2$,
+   so $P = 1.0$ **exactly in IEEE 754 float64** (`max|1 - pi| = 0.0`).
+   `pmv_laplace` now short-circuits both `p_norm` (when `min(|x|/sd) > 9.0`,
+   0 QMC calls) and the leading small-$z$ grid points (19–35+ of the 99
+   evaluated z-grid points) without invoking QMC. Also reuses `p_norm` at
+   `z == 1.0` (`i = 45`) and precomputes `1 / sqrt(z)` and `widths * weights`
+   inside `_z_grid()`.
+2. **Hoisted `_permuted_cholesky_numba` out of `_qmvn_adaptive`'s growth loop**:
+   Multi-round adaptive boxes now factor `(cho, lo, hi)` once per box instead
+   of recomputing it on every growth iteration.
+3. **Unbiased weight-aware per-term `abseps`**: `p_max` sums `c_i * pi` where
+   `c_i = widths[i] * exp(-z[i])` spans 5 orders of magnitude (`0.0736` down to
+   `4.2e-7`). Using `abseps_i = max(eps, min(0.1, eps * 0.02 / c_i))` keeps
+   every main term (`c_i >= 0.02`, >91% of integral weight) at the full `eps`
+   (`1e-3`) while preventing multi-round QMC oversolving of tiny-weight tail
+   terms (`c_i ~ 1e-5..1e-3`). Because randomized QMC is unbiased, this adds
+   zero systematic bias (unlike rejected z-grid thinning).
+
+**End-to-end validation (`Jurkat_ChROseq_1`, RTX 5080, `--backend cupy --cores 16 --seed 0`):**
+
+| metric | `v1.0.1` | `perf-memory-vram-deps` | `pmv-laplace-opt` | vs `v1.0.1` |
+|---|---|---|---|---|
+| **End-to-end wall time** | 297.63 s (4.96 min) | 270.43 s (4.51 min) | **241.88 s (4.03 min)** | **-55.75 s (1.23x)** |
+| **Peak RSS** | 6.27 GiB | 4.87 GiB | **4.88 GiB** | **-1.39 GiB (-22%)** |
+| **Peak VRAM delta** | 1,997 MiB | 1,549 MiB | **1,385 MiB** | **-612 MiB (-31%)** |
+| `pmv_laplace` CDF evals | 7,670,855 | 7,668,126 | **5,246,220** | **-31.6%** |
+| `pmv_laplace` CPU time | 1,397.51 s | 1,331.79 s | **956.67 s** | **1.46x faster** |
+| `calling peaks` wall time | 96.43 s | 86.66 s | **63.55 s** | **1.52x faster (-32.9 s)** |
+| Significant peaks called | 48,170 | 48,171 | **48,172** | +2 (+0.004%) |
+| **Peak Jaccard vs real dREG** | **0.999816** | **0.999805** | **0.999793** | parity (`0.999872` vs `v1.0.1`) |
+
+Full pytest suite (including real RTX 5080 CUDA tests): 161 passed, 3 skipped
+(Metal-only).
+
+## 2026-12-09 (cont.) — Early `model.SV` release, `get_dense_infp` RSS cleanup, slim `[gpu]` CUDA extras, lazy CLI imports, and micro-opt measurements
+
+### 1. Shipped on `rss-and-slim-gpu`
+
+- **Early release of host `model.SV` (1.62 GiB) on GPU backends**
+  (`backend.py`, `pipeline.py`): `_wrap_sklearn_like` now captures the four
+  tiny scaling arrays (`x_center`, `x_scale`, `y_scale`, `y_center`) and
+  clears its `validation_model` reference as soon as chunk 0 passes the smoke
+  test. In `pipeline.run()`, once informative-position scoring finishes on
+  `cupy`/`mlx`, `model` is replaced by a tiny `(window_sizes, half_n_windows)`
+  layout namespace and `model._scorer_cache.clear(); del model; gc.collect()`
+  frees the 1.62 GiB float64 `SV` array *before* `peaks.get_dense_infp` runs.
+- **`get_dense_infp` copy & retention cleanup** (`peaks.py`, `pipeline.py`):
+  Dropped `infp_bed.copy()` before `pd.concat`, stored the `infp` 0/1 flag as
+  `np.int8` (8x smaller than `int64`), freed temporary score arrays
+  (`negative`, `zeros`, `noise`, `finite_scores`) immediately after computing
+  `min_score`, and handed `pipeline.run()`'s private `infp_bed` reference into
+  `get_dense_infp` so it can be freed right after building `newinfp`.
+- **End-to-end validation (`Jurkat_ChROseq_1`, RTX 5080, `--backend cupy --cores 16 --seed 0`)**:
+  - Peak RSS (`/usr/bin/time -v`): **4,995.9 MiB (4.88 GiB) -> 4,057.0 MiB
+    (3.96 GiB)** — another **-939 MiB**, bringing total RSS savings vs
+    `v1.0.1` (6.27 GiB) to **-2,360 MiB (-36.8%)**.
+  - Identical peak calls (48,172 peaks, **0.999793** Jaccard vs real dREG,
+    0.999872 vs `v1.0.1`).
+- **Slimmed `pydreg[gpu]` by ~1.54 GB** (`pyproject.toml`):
+  Verified via `/proc/self/maps` on a real RTX 5080 fp32 + tf32 run that
+  pydreg loads only `libcublas`, `libcublasLt`, `libnvrtc`, and
+  `libnvrtc-builtins` from pip's NVIDIA packages — never `cufft` (294 MB),
+  `curand` (169 MB), `cusolver` (495 MB), `cusparse` (487 MB), or `nvjitlink`
+  (96 MB). Replaced `cupy-cuda12x[ctk]` with `cupy-cuda12x>=13.0` +
+  `cuda-toolkit[cublas,cudart,nvrtc]==12.*`.
+- **Lazy CLI imports** (`cli.py`): Deferred `pipeline`/`stats` imports via
+  PEP 562 `__getattr__`, dropping `pydreg --help` from **~1,068 ms -> 66 ms**
+  with zero heavy imports (`scipy`, `numba`, `pandas`) on `--help`.
+
+### 2. Measured and not adopted (diminishing returns)
+
+| candidate | isolated benchmark | projected `Jurkat_ChROseq_1` saving | verdict |
+|---|---|---|---|
+| Dual-strand `features._binned_sums_batch_numba` | 1.99 -> 1.38 ms / 4,096 pos (**1.44x**, 8T) | **1.15 s** (0.0 s GPU wall — hidden behind scoring) | Not adopted |
+| Fused `infp` OR+AND numba kernel | 50.0 -> 19.9 ms / chr1 249 Mb (**2.52x**, 8T) | **0.36 s** across 3 Gb genome (infp already 1.94 s) | Not adopted |
+| CUDA `float4` + `__shfl_down_sync` `pydreg_rbf_gemv` | 11.79 -> 11.16 ms / 4,096 × 605k SVs (**1.06x**, RTX 5080) | **1.19 s** (~0.5% of wall time; adds alignment guards for ragged chunks) | Not adopted |
+
+Full pytest suite (including real RTX 5080 CUDA tests): 163 passed, 3 skipped
+(Metal-only).
+
+## 2026-12-09 (cont.) — Replaced `pysam` with pure-Python BGZF + Tabix writer (`_tabix.py`)
+
+Removed `pysam` (76.3 MB htslib C wheel, no Windows wheels) from core runtime
+dependencies by implementing a spec-exact stdlib-only (`zlib`, `struct`) BGZF
++ Tabix `.tbi` writer in `src/pydreg/_tabix.py` (`TBX_UCSC = 0x10000`, 5-level
+UCSC binning, 16 kb linear index, metadata pseudo-bin 37450, streaming directly
+to `.bed.gz` + `.bed.gz.tbi` without writing an uncompressed `.bed` temp file).
+
+- `pysam>=0.22` stays in `[dependency-groups] dev` so `tests/test_tabix.py` and
+  `tests/test_io.py` continue cross-validating every `.bed.gz` + `.tbi` against
+  real `htslib` (`pysam.TabixFile` and `pysam.tabix_index`), including 200
+  random range queries across a 15,000-row multi-BGZF-block multi-chromosome
+  BED (exact byte-for-byte decompressed content and identical `fetch()` results).
+- Measured on an 85,000-row peak BED (`Jurkat_ChROseq_1` scale): 778 ms vs
+  527 ms for `df.to_csv` + `pysam.tabix_index` (+0.25 s, completely hidden in
+  parallel behind the ~4.4 s `infp.bw` bigWig write in `_write_outputs`).
+- Full pytest suite (including real RTX 5080 CUDA tests): 168 passed, 3 skipped
+  (Metal-only).

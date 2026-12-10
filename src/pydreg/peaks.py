@@ -25,12 +25,14 @@ pretrained pipeline's expected behavior was produced by this exact code
 """
 
 import logging
+import math
 import time
 from concurrent.futures import ProcessPoolExecutor, as_completed
 
 import numpy as np
 import pandas as pd
 import threadpoolctl
+from scipy.stats import false_discovery_control
 from tqdm.auto import tqdm
 
 from . import rfsplit, stats
@@ -38,6 +40,48 @@ from . import rfsplit, stats
 PEAK_CALLING_BLOCK_WIDTH = 500
 _WORKER_STATE = {}
 logger = logging.getLogger(__name__)
+
+
+def _is_sorted_by_chrom_start(df, chrom_col, start_col):
+    """Fast O(N) check whether `df` is already sorted lexicographically by
+    (chrom_col, start_col) with contiguous chromosome blocks."""
+    n = len(df)
+    if n <= 1:
+        return True
+    chroms = df[chrom_col].to_numpy()
+    starts = df[start_col].to_numpy()
+    same_chrom = chroms[1:] == chroms[:-1]
+    if not np.all(starts[1:][same_chrom] >= starts[:-1][same_chrom]):
+        return False
+    diff_idx = np.flatnonzero(~same_chrom)
+    if diff_idx.size == 0:
+        return True
+    try:
+        return bool(np.all(chroms[diff_idx] < chroms[diff_idx + 1]))
+    except TypeError:
+        return False
+
+
+def _ensure_sorted_by_chrom_start(df, chrom_col, start_col):
+    """Returns `df` sorted by `[chrom_col, start_col]` (stable), avoiding a
+    multi-million-row copy and sort when it is already sorted."""
+    if _is_sorted_by_chrom_start(df, chrom_col, start_col):
+        return df
+    return df.sort_values([chrom_col, start_col], kind="stable")
+
+
+def _chrom_slices(df, chrom_col):
+    """Maps each chromosome to its contiguous `(lo, hi)` row slice in a
+    DataFrame already sorted/grouped by `chrom_col` -- one O(N) pass instead
+    of an O(n_chroms * N) repeated `df[df[chrom_col] == chrom]` scan."""
+    n = len(df)
+    if n == 0:
+        return {}
+    chroms = df[chrom_col].to_numpy()
+    edges = np.flatnonzero(chroms[1:] != chroms[:-1]) + 1
+    starts = np.concatenate(([0], edges))
+    ends = np.concatenate((edges, [n]))
+    return {chroms[s]: (int(s), int(e)) for s, e in zip(starts, ends)}
 
 
 def _r_colon(a, b):
@@ -92,13 +136,16 @@ def get_broadpeak_summary(infp_bed, threshold=0):
         return None
 
     chrom_col, start_col, end_col, score_col = infp_bed.columns[:4]
-    infp_sorted = infp_bed.sort_values([chrom_col, start_col], kind="stable")
+    infp_sorted = _ensure_sorted_by_chrom_start(infp_bed, chrom_col, start_col)
+    infp_starts_all = infp_sorted[start_col].to_numpy()
+    infp_scores_all = infp_sorted[score_col].to_numpy()
+    chrom_slices = _chrom_slices(infp_sorted, chrom_col)
 
     rows = []
     for chrom, chr_peaks in peak_bed.groupby("chrom", sort=False):
-        chr_infp = infp_sorted[infp_sorted[chrom_col] == chrom]
-        infp_starts = chr_infp[start_col].to_numpy()
-        infp_scores = chr_infp[score_col].to_numpy()
+        c_lo, c_hi = chrom_slices.get(chrom, (0, 0))
+        infp_starts = infp_starts_all[c_lo:c_hi]
+        infp_scores = infp_scores_all[c_lo:c_hi]
 
         # Batch both searchsorted calls across all of this chromosome's
         # peaks at once (was 2 calls per peak); the per-peak reduction
@@ -134,56 +181,59 @@ def find_gap_infp(dreg_pred, threshold=0.2):
     profile through candidate regions. dreg_pred: DataFrame with columns
     chrom, start, end, score (first 4 columns used positionally)."""
     chrom_col, start_col, end_col, score_col = dreg_pred.columns[:4]
-    dreg_pred = dreg_pred.sort_values([chrom_col, start_col], kind="stable")
-    existing = set(zip(dreg_pred[chrom_col], dreg_pred[start_col]))
+    dreg_pred = _ensure_sorted_by_chrom_start(dreg_pred, chrom_col, start_col)
+    starts_all = dreg_pred[start_col].to_numpy()
+    scores_all = dreg_pred[score_col].to_numpy()
 
-    new_rows = []
-    for chrom, chr_rows in dreg_pred.groupby(chrom_col, sort=False):
-        starts = chr_rows[start_col].to_numpy()
-        scores = chr_rows[score_col].to_numpy()
+    chunks = []
+    for chrom, (c_lo, c_hi) in _chrom_slices(dreg_pred, chrom_col).items():
+        starts = starts_all[c_lo:c_hi]
+        scores = scores_all[c_lo:c_hi]
         if starts.shape[0] < 2:
             continue
         dist = starts[1:] - starts[:-1]
+        active = np.nonzero(
+            (dist > 50) & ((scores[:-1] > threshold) | (scores[1:] > threshold))
+        )[0]
+        if active.size == 0:
+            continue
 
-        for j in np.nonzero(dist > 50)[0]:
+        positions = []
+        for j in active:
             gap = dist[j]
-            positions = []
-
             if scores[j] > threshold:
                 r_maxpos = (
-                    int(np.floor((gap - 50) / 50))
+                    int((gap - 50) // 50)
                     if gap < 500
-                    else int(np.ceil((scores[j] - threshold) / 0.05))
+                    else int(math.ceil((scores[j] - threshold) / 0.05))
                 )
                 positions.append(starts[j] + _r_colon(1, r_maxpos) * 50)
 
             if scores[j + 1] > threshold:
                 r_maxpos = (
-                    int(np.floor((gap - 50) / 50))
+                    int((gap - 50) // 50)
                     if gap < 500
-                    else int(np.ceil((scores[j + 1] - threshold) / 0.05))
+                    else int(math.ceil((scores[j + 1] - threshold) / 0.05))
                 )
                 positions.append(starts[j + 1] - _r_colon(r_maxpos, 1) * 50)
 
-            if not positions:
-                continue
-            for p in np.unique(np.concatenate(positions)):
-                new_rows.append({"chrom": chrom, "start": int(p)})
+        cand = np.unique(np.concatenate(positions))
+        # Deduplicate against existing positions on this chromosome via
+        # binary search on the already-sorted `starts` array (avoids building
+        # a multi-million-tuple Python set and MultiIndex).
+        idx = np.searchsorted(starts, cand)
+        in_existing = (idx < starts.shape[0]) & (
+            starts[np.minimum(idx, starts.shape[0] - 1)] == cand
+        )
+        cand = cand[~in_existing]
+        if cand.size > 0:
+            chunks.append(
+                pd.DataFrame({"chrom": chrom, "start": cand, "end": cand + 1})
+            )
 
-    if not new_rows:
+    if not chunks:
         return None
-    gap_bed = pd.DataFrame(new_rows).drop_duplicates(subset=["chrom", "start"])
-    existing_idx = (
-        pd.MultiIndex.from_tuples(list(existing), names=["chrom", "start"])
-        if existing
-        else pd.MultiIndex.from_arrays([[], []], names=["chrom", "start"])
-    )
-    gap_idx = pd.MultiIndex.from_frame(gap_bed[["chrom", "start"]])
-    gap_bed = gap_bed[~gap_idx.isin(existing_idx)]
-    if len(gap_bed) == 0:
-        return None
-    gap_bed["end"] = gap_bed["start"] + 1
-    return gap_bed.reset_index(drop=True)
+    return pd.concat(chunks, ignore_index=True)
 
 
 def get_dense_infp(infp_bed, score_fn, threshold=0.05):
@@ -202,12 +252,13 @@ def get_dense_infp(infp_bed, score_fn, threshold=0.05):
     gap-filled/densified)."""
     chrom_col, start_col, end_col, score_col = infp_bed.columns[:4]
 
-    negative = infp_bed[score_col][infp_bed[score_col] < 0].to_numpy()
-    zeros = infp_bed[score_col][infp_bed[score_col] == 0].to_numpy()
+    score_values = infp_bed[score_col].to_numpy()
+    negative = score_values[score_values < 0]
+    zeros = score_values[score_values == 0]
     noise = np.concatenate([negative, np.abs(negative), zeros])
     sigma = stats.get_laplace_sigma(noise)
     min_score = stats.get_laplace_quantile(sigma, 0.001)
-    score_values = infp_bed[score_col].to_numpy()
+    n_neg, n_zero, n_noise = len(negative), len(zeros), len(noise)
     finite_scores = score_values[np.isfinite(score_values)]
     if finite_scores.size:
         logger.info(
@@ -218,18 +269,20 @@ def get_dense_infp(infp_bed, score_fn, threshold=0.05):
             np.median(finite_scores),
             np.quantile(finite_scores, 0.99),
             np.max(finite_scores),
-            len(negative),
-            len(zeros),
-            len(noise),
+            n_neg,
+            n_zero,
+            n_noise,
             f"{sigma:.6g}" if np.isfinite(sigma) else "nan",
         )
     else:
         logger.warning("informative scores contain no finite values")
+    # Release multi-million-element temporary arrays before gap-fill/densify.
+    del negative, zeros, noise, finite_scores, score_values
 
     if not np.isfinite(min_score):
         raise ValueError(
             "could not estimate finite min_score from negative/zero score tail "
-            f"(negative={len(negative)}, zero={len(zeros)}); this usually means "
+            f"(negative={n_neg}, zero={n_zero}); this usually means "
             "the scoring backend or input/model convention is wrong"
         )
 
@@ -240,14 +293,22 @@ def get_dense_infp(infp_bed, score_fn, threshold=0.05):
         gap_bed = gap_bed[["chrom", "start", "end"]]
         gap_bed.columns = [chrom_col, start_col, end_col]
         gap_bed[score_col] = score_fn(gap_bed, desc="scoring gap-filled positions")
-        gap_bed["infp"] = 0
-        infp_flagged = infp_bed.copy()
-        infp_flagged["infp"] = 1
-        newinfp = pd.concat([gap_bed, infp_flagged], ignore_index=True)
+        n_gap = len(gap_bed)
+        # Concatenate directly without copying infp_bed first, then attach a
+        # compact int8 infp flag (8x smaller than int64).
+        newinfp = pd.concat([gap_bed, infp_bed], ignore_index=True)
+        del gap_bed
+        infp_bed = None
+        infp_flag = np.empty(len(newinfp), dtype=np.int8)
+        infp_flag[:n_gap] = 0
+        infp_flag[n_gap:] = 1
+        newinfp["infp"] = infp_flag
+        del infp_flag
     else:
         newinfp = infp_bed.copy()
-        newinfp["infp"] = 1
-    newinfp = newinfp.sort_values([chrom_col, start_col], kind="stable").reset_index(
+        infp_bed = None
+        newinfp["infp"] = np.int8(1)
+    newinfp = _ensure_sorted_by_chrom_start(newinfp, chrom_col, start_col).reset_index(
         drop=True
     )
 
@@ -273,25 +334,36 @@ def _pred_dense_infp(
     if dreg_peak is None or len(dreg_peak) == 0:
         return newinfp
 
+    newinfp_sorted = _ensure_sorted_by_chrom_start(newinfp, chrom_col, start_col)
+    starts_all = newinfp_sorted[start_col].to_numpy()
+    chrom_slices = _chrom_slices(newinfp_sorted, chrom_col)
+
     new_dense = []
     for chrom, chr_peaks in dreg_peak.groupby("chrom", sort=False):
-        existing_starts = newinfp.loc[newinfp[chrom_col] == chrom, start_col].to_numpy()
+        c_lo, c_hi = chrom_slices.get(chrom, (0, 0))
+        existing_starts = starts_all[c_lo:c_hi]
 
-        # Build every peak's 10bp grid (+ explicit end point) first, then
-        # dedup/filter against `existing_starts` once across the whole
-        # chromosome instead of a Python set.add() per position.
-        all_pos = [
-            np.unique(np.concatenate([np.arange(s, e, 10), [e]]))
-            for s, e in zip(chr_peaks["start"].to_numpy(), chr_peaks["end"].to_numpy())
-        ]
-        if not all_pos:
+        # Build every peak's 10bp grid (+ explicit end points), deduplicating
+        # once per chromosome and filtering against sorted `existing_starts`
+        # via searchsorted instead of per-peak np.unique + np.isin.
+        p_starts = chr_peaks["start"].to_numpy()
+        p_ends = chr_peaks["end"].to_numpy()
+        if p_starts.size == 0:
             continue
+        all_pos = [np.arange(s, e, 10) for s, e in zip(p_starts, p_ends)]
+        all_pos.append(p_ends)
         candidate = np.unique(np.concatenate(all_pos)).astype(int)
-        positions = candidate[~np.isin(candidate, existing_starts)]
-        if positions.size > 0:
-            new_dense.append(
-                pd.DataFrame({chrom_col: chrom, start_col: np.sort(positions)})
+        if existing_starts.size > 0:
+            idx = np.searchsorted(existing_starts, candidate)
+            in_existing = (idx < existing_starts.shape[0]) & (
+                existing_starts[np.minimum(idx, existing_starts.shape[0] - 1)]
+                == candidate
             )
+            positions = candidate[~in_existing]
+        else:
+            positions = candidate
+        if positions.size > 0:
+            new_dense.append(pd.DataFrame({chrom_col: chrom, start_col: positions}))
 
     if not new_dense:
         return newinfp
@@ -305,8 +377,9 @@ def _pred_dense_infp(
     if len(r_dense) == 0:
         return newinfp
 
-    r_dense["infp"] = 0
+    r_dense["infp"] = np.int8(0)
     newinfp = pd.concat([newinfp, r_dense], ignore_index=True)
+    del r_dense
     return newinfp.sort_values([chrom_col, start_col], kind="stable").reset_index(
         drop=True
     )
@@ -415,11 +488,16 @@ def _attach_seed_keys(tasks, seed):
 def _peak_calling_tasks(
     dense_sorted, candidates, chrom_col, start_col, end_col, block_width
 ):
+    starts_all = dense_sorted[start_col].to_numpy()
+    ends_all = dense_sorted[end_col].to_numpy()
+    scores_all = dense_sorted.iloc[:, 3].to_numpy()
+    chrom_slices = _chrom_slices(dense_sorted, chrom_col)
+
     for chrom, chr_peaks in candidates.groupby("chrom", sort=False):
-        chr_infp = dense_sorted[dense_sorted[chrom_col] == chrom]
-        infp_starts = chr_infp[start_col].to_numpy()
-        infp_ends = chr_infp[end_col].to_numpy()
-        infp_scores = chr_infp.iloc[:, 3].to_numpy()
+        c_lo, c_hi = chrom_slices.get(chrom, (0, 0))
+        infp_starts = starts_all[c_lo:c_hi]
+        infp_ends = ends_all[c_lo:c_hi]
+        infp_scores = scores_all[c_lo:c_hi]
         peak_starts_all = chr_peaks["start"].to_numpy()
         peak_ends_all = chr_peaks["end"].to_numpy()
 
@@ -526,7 +604,7 @@ def call_peaks(
     if len(candidates) == 0:
         return None, None
 
-    dense_sorted = dense_infp.sort_values([chrom_col, start_col], kind="stable")
+    dense_sorted = _ensure_sorted_by_chrom_start(dense_infp, chrom_col, start_col)
     block_width = max(1, int(peak_calling_block_width))
     if pmv_laplace_cdf_maxpts is not None:
         pmv_laplace_cdf_maxpts = int(pmv_laplace_cdf_maxpts)
@@ -705,20 +783,73 @@ def call_peaks(
     return raw_peak, peak_bed
 
 
+def _adjust_pvalues(pvals, method):
+    """Multiple-testing p-value adjustment matching R's `stats::p.adjust()`
+    and `statsmodels.stats.multitest.multipletests()`, without requiring
+    statsmodels. Uses `scipy.stats.false_discovery_control` for BH/BY and
+    exact NumPy implementations for Bonferroni/Holm/Hochberg/Hommel."""
+    p = np.asarray(pvals, dtype=float)
+    n = p.size
+    if n == 0:
+        return p.copy()
+    if np.any(np.isnan(p)):
+        return np.full(n, np.nan, dtype=float)
+
+    if method == "fdr_bh":
+        return false_discovery_control(p, method="bh")
+    if method == "fdr_by":
+        return false_discovery_control(p, method="by")
+    if method == "bonferroni":
+        return np.minimum(p * n, 1.0)
+    if method == "holm":
+        order = np.argsort(p, kind="mergesort")
+        adj = np.maximum.accumulate(p[order] * np.arange(n, 0, -1, dtype=float))
+        adj = np.minimum(adj, 1.0)
+        out = np.empty(n, dtype=float)
+        out[order] = adj
+        return out
+    if method == "simes-hochberg":
+        order = np.argsort(p, kind="mergesort")
+        scaled = p[order] * np.arange(n, 0, -1, dtype=float)
+        adj = np.minimum.accumulate(scaled[::-1])[::-1]
+        adj = np.minimum(adj, 1.0)
+        out = np.empty(n, dtype=float)
+        out[order] = adj
+        return out
+    if method == "hommel":
+        if n == 1:
+            return np.minimum(p, 1.0)
+        order = np.argsort(p, kind="mergesort")
+        p_sorted = p[order]
+        q = np.full(n, np.min(n * p_sorted / np.arange(1, n + 1, dtype=float)))
+        pa = q.copy()
+        for j in range(n - 1, 1, -1):
+            ij = np.arange(0, n - j + 1)
+            i2 = np.arange(n - j + 1, n)
+            q1 = np.min(j * p_sorted[i2] / np.arange(2, j + 1, dtype=float))
+            q[ij] = np.minimum(j * p_sorted[ij], q1)
+            q[i2] = q[n - j]
+            pa = np.maximum(pa, q)
+        pa = np.maximum(pa, p_sorted)
+        pa = np.minimum(pa, 1.0)
+        out = np.empty(n, dtype=float)
+        out[order] = pa
+        return out
+    raise ValueError(f"unsupported p-value adjustment method: {method!r}")
+
+
 def select_sig_peak(raw_peak, pv_adjust="fdr", pv_threshold=0.05):
-    """BH-FDR (or other statsmodels-supported method) adjustment of raw
+    """BH-FDR (or other R `p.adjust`-compatible method) adjustment of raw
     per-peak p-values across ALL candidate peaks genome-wide, dropping the
     prob==-1 sentinel rows (peaks <5 points wide, no p-value computed) both
     before and by construction from the adjustment."""
-    from statsmodels.stats.multitest import multipletests
-
     peak_bed = raw_peak[
         ["chr", "start", "end", "score", "prob", "original.mode"]
     ].copy()
     peak_bed.columns = ["chr", "start", "end", "score", "prob", "center"]
     peak_bed = peak_bed[peak_bed["prob"] != -1]
 
-    # Maps R's p.adjust() method names to statsmodels.multipletests()'s.
+    # Maps R's p.adjust() method names to canonical adjustment names.
     # Only "fdr" (the default, an alias for "BH" in R too) is ever actually
     # used by the real pipeline; the rest are here for completeness.
     method = {
@@ -732,6 +863,6 @@ def select_sig_peak(raw_peak, pv_adjust="fdr", pv_threshold=0.05):
         "none": None,
     }.get(pv_adjust, pv_adjust)
     if method is not None:
-        peak_bed["prob"] = multipletests(peak_bed["prob"].to_numpy(), method=method)[1]
+        peak_bed["prob"] = _adjust_pvalues(peak_bed["prob"].to_numpy(), method=method)
 
     return peak_bed[peak_bed["prob"] <= pv_threshold].reset_index(drop=True)

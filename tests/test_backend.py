@@ -174,6 +174,8 @@ def _fake_cupy_module():
     return types.SimpleNamespace(
         asarray=np.asarray,
         ascontiguousarray=np.ascontiguousarray,
+        empty=np.empty,
+        matmul=np.matmul,
         zeros=np.zeros,
         sum=np.sum,
         exp=np.exp,
@@ -370,15 +372,15 @@ def test_explicit_cupy_build_scorer_threads_cupy_sv_chunk_through(monkeypatch):
 
 def _record_gemm_compute_types(fake):
     """Records cupy's float32 compute type each time the fused path's
-    `cross = ascontiguousarray(X @ SV.T)` runs, i.e. what the GEMM saw."""
+    `cp.matmul(X, SV.T, out=cross)` GEMM runs."""
     seen = []
-    contiguous = fake.ascontiguousarray
+    matmul = fake.matmul
 
-    def recording(a):
+    def recording(*args, **kwargs):
         seen.append(fake._core.get_compute_type(np.float32))
-        return contiguous(a)
+        return matmul(*args, **kwargs)
 
-    fake.ascontiguousarray = recording
+    fake.matmul = recording
     return seen
 
 
@@ -919,3 +921,60 @@ def test_sklearn_like_wrapper_skips_cross_check_for_sklearn_backend_itself(monke
     else:
         raise AssertionError("expected BackendUnavailable")
     assert calls == []
+
+
+def test_cupy_and_mlx_reuse_sq_sv_without_squaring_sv_matrix(monkeypatch):
+    # Guard against regressing to cp.sum(SV**2, axis=1) / mx.sum(SV**2, axis=1),
+    # which previously allocated an extra 831 MiB SV**2 buffer on GPU/unified RAM.
+    model = _tiny_svr_model()
+    seen_shapes = []
+
+    fake_cp = _fake_cupy_module()
+    orig_sum = fake_cp.sum
+
+    def spy_cp_sum(arr, *args, **kwargs):
+        seen_shapes.append(("cupy", arr.shape))
+        return orig_sum(arr, *args, **kwargs)
+
+    fake_cp.sum = spy_cp_sum
+    monkeypatch.setitem(sys.modules, "cupy", fake_cp)
+    backend._build_cupy_predict_fn(model)
+    assert ("cupy", model.SV.shape) not in seen_shapes
+
+    fake_mx = _install_fake_mlx(monkeypatch)
+    orig_mx_sum = fake_mx.sum
+
+    def spy_mx_sum(arr, *args, **kwargs):
+        seen_shapes.append(("mlx", arr.shape))
+        return orig_mx_sum(arr, *args, **kwargs)
+
+    fake_mx.sum = spy_mx_sum
+    backend._build_mlx_predict_fn(model)
+    assert ("mlx", model.SV.shape) not in seen_shapes
+
+
+def test_explicit_sklearn_build_scorer_suggests_optional_extra(monkeypatch):
+    monkeypatch.setitem(sys.modules, "sklearn", None)
+    monkeypatch.setitem(sys.modules, "sklearn.svm", None)
+    with pytest.raises(backend.BackendUnavailable, match=r"pydreg\[sklearn\]"):
+        backend.build_scorer(_tiny_svr_model(), "sklearn")
+
+
+def test_wrap_sklearn_like_releases_model_reference_after_smoke_test():
+    import gc
+    import weakref
+
+    model = TinyDREGModel()
+    ref = weakref.ref(model)
+
+    def sk_predict(X_scaled):
+        return X_scaled[:, 0] - 2 * X_scaled[:, 1]
+
+    predict = backend._wrap_sklearn_like(model, sk_predict, "fake")
+    X = np.array([[1.0, -1.0], [3.0, 7.0]])
+    predict(X)
+    del model
+    gc.collect()
+    assert ref() is None
+    # Subsequent calls must still work using the retained scaling parameters.
+    np.testing.assert_allclose(predict(X), TinyDREGModel().predict(X))

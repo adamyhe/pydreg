@@ -22,13 +22,11 @@ dependencies = [
   # go below 3.11 -- there is no scipy release with both _qmvn_inner and
   # Python 3.10 support.
   "scipy>=1.16",
-  "statsmodels>=0.14",
-  "scikit-learn>=1.4",
   "figwig>=0.1",
-  "pysam>=0.22",
   "huggingface-hub>=0.24",
-  "safetensors>=0.4",
-  "zstandard>=0.22",
+  # Python 3.14+ provides compression.zstd in the standard library (PEP 784);
+  # zstandard is only needed on Python 3.11-3.13.
+  "zstandard>=0.22; python_version < '3.14'",
   "numba>=0.64.0",
   "tqdm>=4.68.4",
   "threadpoolctl>=3.6.0",
@@ -73,20 +71,17 @@ dREG = "pydreg.cli:main"
 # is set by scipy>=1.16 (see the dependencies list above) -- not numba,
 # which was the initial (incorrect) assumption before CI caught it.
 #
-# The [ctk] extra matters, not just cupy-cuda12x alone: as of cupy 14.x,
-# the base package no longer unconditionally bundles its own CUDA toolkit
-# (nvrtc/cudart/cublas/...) -- it uses `cuda-pathfinder` to *locate* one,
-# system-installed or via [ctk]. On a machine with only an NVIDIA driver
-# and no separately-installed CUDA toolkit, cuda-pathfinder has nothing to
-# find, and cupy fails at JIT-compile time with a confusing
-# "CUDA versions below 12 are not supported" CCCL error -- confirmed on
-# real hardware (driver reporting CUDA 13.0, no nvcc/CUDA_HOME/modules at
-# all). [ctk] pulls in a real, self-contained CUDA 12.x toolkit (including
-# nvrtc) via pip, the same way cuml-cu12's own transitive dependencies used
-# to (silently) provide one before cuml was dropped -- see
-# docs/PERF_LOG.md.
+# Rather than pulling `cupy-cuda12x[ctk]` (which resolves to
+# `cuda-toolkit[cublas,cudart,cufft,curand,cusolver,cusparse,nvrtc]==12.*`,
+# ~2.62 GB of NVIDIA libraries), request only the three CUDA toolkit
+# components pydreg's CuPy backend actually uses (`cublas`, `cudart`,
+# `nvrtc` -- verified via `/proc/self/maps` on an RTX 5080). This drops
+# ~1.54 GB of unused CUDA libraries (`cufft`, `curand`, `cusolver`,
+# `cusparse`, `nvjitlink`) while still providing a self-contained CUDA 12.x
+# toolkit on driver-only machines without a separately-installed nvcc.
 gpu = [
-  "cupy-cuda12x[ctk]>=13.0; sys_platform == 'linux' and platform_machine in 'x86_64 aarch64'",
+  "cupy-cuda12x>=13.0; sys_platform == 'linux' and platform_machine in 'x86_64 aarch64'",
+  "cuda-toolkit[cublas,cudart,nvrtc]==12.*; sys_platform == 'linux' and platform_machine in 'x86_64 aarch64'",
 ]
 # Backs the "mlx" backend tier (pydreg.backend._build_mlx_predict_fn) --
 # Apple Silicon GPU acceleration via Apple's own MLX array framework, see
@@ -97,11 +92,19 @@ gpu = [
 mlx = [
   "mlx>=0.20; sys_platform == 'darwin' and platform_machine == 'arm64'",
 ]
+# Optional CPU comparison tier (--backend sklearn); never auto-selected
+# (about 40x slower than the built-in NumPy/numba CPU backend).
+sklearn = [
+  "scikit-learn>=1.4",
+]
 
 [dependency-groups]
 dev = [
+    "pysam>=0.22",
     "pytest>=8.0",
     "pytest-cov>=7.1.0",
+    "safetensors>=0.4",
+    "scikit-learn>=1.4",
 ]
 
 [project.urls]

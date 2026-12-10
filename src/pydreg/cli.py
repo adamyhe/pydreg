@@ -5,7 +5,27 @@ selection and pv/smoothing overrides."""
 import argparse
 import logging
 
-from . import pipeline, stats
+# Mirrors stats.PMV_LAPLACE_FAST_TAIL_TOL so `pydreg --help` doesn't have to
+# import scipy/numba/pandas just to format the help text. Tested for exact
+# equality with stats.PMV_LAPLACE_FAST_TAIL_TOL in tests/test_cli.py.
+_DEFAULT_PMV_LAPLACE_TAIL_TOL = 1e-6
+
+
+def __getattr__(name):
+    """Lazily expose `pipeline` and `stats` on the module so `pydreg --help`
+    stays fast (~20 ms vs ~1 s) while preserving attribute access such as
+    `monkeypatch.setattr(cli.pipeline, ...)`."""
+    if name == "pipeline":
+        from . import pipeline
+
+        globals()["pipeline"] = pipeline
+        return pipeline
+    if name == "stats":
+        from . import stats
+
+        globals()["stats"] = stats
+        return stats
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 def main(argv=None):
@@ -118,7 +138,7 @@ def main(argv=None):
         help="stop pmv_laplace's z-grid integration loop once the "
         f"remaining tail's provable upper bound falls below this "
         f"tolerance, instead of evaluating the full grid. Defaults (with "
-        f"this flag omitted) to {stats.PMV_LAPLACE_FAST_TAIL_TOL:g} -- a "
+        f"this flag omitted) to {_DEFAULT_PMV_LAPLACE_TAIL_TOL:g} -- a "
         "validated fast-but-approximate mode; see docs/OPTIMIZATION.md for "
         "the measured speed/fidelity numbers behind this value. Pass 0.0 "
         "for exact -- identical to R. Unlike --pmv-laplace-cdf-maxpts/-eps "
@@ -176,10 +196,14 @@ def main(argv=None):
     elif args.pmv_laplace_exact:
         pmv_laplace_tail_tol = 0.0
     else:
-        pmv_laplace_tail_tol = stats.PMV_LAPLACE_FAST_TAIL_TOL
+        pmv_laplace_tail_tol = _DEFAULT_PMV_LAPLACE_TAIL_TOL
+
+    pipeline_mod = globals().get("pipeline")
+    if pipeline_mod is None:
+        pipeline_mod = __getattr__("pipeline")
 
     backend_name = None if args.backend == "auto" else args.backend
-    pipeline.run(
+    pipeline_mod.run(
         args.plus_bw,
         args.minus_bw,
         args.out_prefix,
