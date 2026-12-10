@@ -103,20 +103,74 @@ def test_pmv_laplace_tail_tol_default_is_zero_and_unchanged_by_prior_state():
     assert get_pmv_laplace_tail_tol() == 0.0
 
 
-def test_pmv_laplace_tail_tol_zero_matches_long_standing_eval_count():
-    # tol=0.0 (the default) must skip exactly the 19 provably-zero-weight
-    # z-grid points already documented in pmv_laplace's own docstring, no
-    # more and no fewer -- i.e. up to 272 cdf_evals (1 for the initial
-    # p_norm check + up to 271 grid points), matching long-standing exact
-    # behavior bit-for-bit in eval count (the QMC draws themselves are
-    # randomized regardless, so only the *count* is checked here).
+def test_pmv_laplace_tail_tol_zero_skips_only_provably_determined_terms():
+    # At tol=0.0 (exact mode), pmv_laplace skips only terms whose value is
+    # already mathematically determined in IEEE 754 float64: the 19
+    # zero-weight tail points (exp(-z0) == 0.0), the small-z points where
+    # min(|x|/sd)/sqrt(z0) > 9.0 (Bonferroni bound proves pi == 1.0 to 53
+    # bits), and z0 == 1.0 (reuses the initial p_norm evaluation). For this
+    # (cor_mat, x), 19 small-z boxes exceed 9 SDs plus 1 unit-z reuse ->
+    # 272 - 20 = 252 CDF evals.
     cor_mat = np.eye(5) * 0.3 + 0.1
     x = np.array([0.8, 0.5, 0.9, 0.3, 0.6])
     reset_pmv_laplace_profile()
     pmv_laplace(x, cor_mat)
     n_evals = get_pmv_laplace_profile()["cdf_evals"]
     reset_pmv_laplace_profile()
-    assert n_evals == 272
+    assert n_evals == 252
+
+
+def test_pmv_laplace_short_circuits_extreme_x_without_qmc():
+    cor_mat = np.eye(5) * 0.01  # sd = 0.1
+    x = np.full(5, 1.5)  # 15 SDs > 9 SD Bonferroni threshold
+    reset_pmv_laplace_profile()
+    p = pmv_laplace(x, cor_mat, rng=np.random.default_rng(0))
+    n_evals = get_pmv_laplace_profile()["cdf_evals"]
+    reset_pmv_laplace_profile()
+    assert p == 1.0
+    assert n_evals == 0
+
+
+def test_pmv_laplace_weight_aware_eps_matches_flat_eps():
+    # Weight-aware per-term abseps must remain unbiased and agree with flat
+    # abseps (ratio=0.0) well within the ordinary QMC noise floor.
+    rng_mat = np.random.default_rng(17)
+    orig_ratio = stats._PMV_WEIGHT_EPS_RATIO
+    try:
+        set_pmv_laplace_tail_tol(1e-6)
+        max_diff = 0.0
+        for case in range(10):
+            cor_mat = _random_cormat(rng_mat)
+            x = rng_mat.uniform(0.15, 0.9, size=5)
+            stats._PMV_WEIGHT_EPS_RATIO = 0.0
+            p_flat = pmv_laplace(x, cor_mat, rng=np.random.default_rng(100 + case))
+            stats._PMV_WEIGHT_EPS_RATIO = orig_ratio
+            p_weighted = pmv_laplace(x, cor_mat, rng=np.random.default_rng(200 + case))
+            max_diff = max(max_diff, abs(p_flat - p_weighted))
+        assert max_diff < 2e-3
+    finally:
+        stats._PMV_WEIGHT_EPS_RATIO = orig_ratio
+        set_pmv_laplace_tail_tol(0.0)
+
+
+def test_qmvn_adaptive_computes_permuted_cholesky_once_across_growth_rounds(monkeypatch):
+    calls = [0]
+    orig = stats._permuted_cholesky_numba
+
+    def counting_cho(*args, **kwargs):
+        calls[0] += 1
+        return orig(*args, **kwargs)
+
+    monkeypatch.setattr(stats, "_permuted_cholesky_numba", counting_cho)
+    rho = np.array([1.0, 0.95, 0.88, 0.80, 0.72])
+    idx = np.arange(5)
+    cor_mat = 0.02 * rho[np.abs(idx[:, None] - idx[None, :])]
+    x = np.full(5, 0.25)
+    _, n_calls = stats._qmvn_adaptive(
+        cor_mat, -x, x, np.random.default_rng(0), maxpts=25000, abseps=1e-4
+    )
+    assert n_calls > 1
+    assert calls[0] == 1
 
 
 def test_pmv_laplace_tail_tol_reduces_cdf_evals():

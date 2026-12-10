@@ -290,6 +290,16 @@ the exact calculation, with essentially the same agreement with dREG
 (0.99932 vs 0.99934 Jaccard), and made the whole run 1.2x faster. That
 result is why it's the default. `--pmv-laplace-exact` turns it off.
 
+`pmv_laplace` also avoids redundant work inside the remaining grid:
+small-$z$ terms where every coordinate sits more than 9 standard deviations
+out are provably `1.0` to float64 precision (Bonferroni bound) and skip QMC
+entirely, `z = 1.0` reuses the initial `p_norm` check, the pivoted Cholesky
+factorization is computed once per box across adaptive growth rounds, and
+tiny-weight tail terms use a weight-proportional unbiased tolerance so QMC
+doesn't oversolve terms that contribute `< 2e-5` to the sum. Together these
+cut CDF evaluations by ~32% and speed up peak calling by another ~1.5x at
+0.99979 Jaccard vs dREG.
+
 ### The random-forest peak splitter
 
 The small random forest that decides whether to split neighboring peaks is

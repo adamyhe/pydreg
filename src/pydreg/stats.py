@@ -99,6 +99,21 @@ _Z_GRID = None
 _Z_WIDTHS = None
 _Z_WEIGHTS = None
 _Z_TAIL_BOUND = None
+_Z_INV_SQRT = None
+_Z_TERM_WEIGHTS = None
+_Z_UNIT_IDX = None
+_SQRT2 = math.sqrt(2.0)
+# Bonferroni union-bound threshold for a symmetric Gaussian box [-s, s]^d:
+# 1 - P(-s < X < s) <= 2*d*Phi(-z). At z = 9.0 and d = 5, 10*Phi(-9.0) =
+# 1.13e-18 < float64 eps/2, so P == 1.0 exactly in IEEE 754 float64.
+_TRIVIAL_ONE_Z = 9.0
+# Per-term contribution ratio for weight-aware QMC tolerance scaling inside
+# pmv_laplace: each z-grid term contributes `c_i * pi` to `p_max`, where
+# `c_i = widths[i] * exp(-z[i])`. Allowing `abseps_i = max(eps, min(0.1,
+# eps * _PMV_WEIGHT_EPS_RATIO / c_i))` keeps main terms (c_i >= 0.02) at the
+# full `eps` while avoiding multi-round QMC oversolving of tiny-weight tail
+# terms (c_i ~ 1e-5..1e-3), with zero bias. 0.0 disables weight scaling.
+_PMV_WEIGHT_EPS_RATIO = 0.02
 _PMV_TAIL_TOL = 0.0
 # The validated default fast-mode tolerance -- pipeline.run/peaks.call_peaks/
 # pydreg.cli all default to this rather than exact (0.0) as of the real
@@ -187,6 +202,7 @@ def get_pmv_laplace_tail_tol():
 
 def _z_grid():
     global _Z_GRID, _Z_WIDTHS, _Z_WEIGHTS, _Z_TAIL_BOUND
+    global _Z_INV_SQRT, _Z_TERM_WEIGHTS, _Z_UNIT_IDX
     if _Z_GRID is None:
         z = np.concatenate(
             [
@@ -212,6 +228,7 @@ def _z_grid():
         # never used at all -- p_max sums p0[:-1] -- but it happens to also
         # have exp(-z0)==0.0, so no separate case is needed for it.)
         _Z_WEIGHTS = np.exp(-z)
+        _Z_INV_SQRT = 1.0 / np.sqrt(z)
         # tail_bound[i] = sum_{j>=i} widths[j]*weights[j] (terms j run 0..
         # n-2, matching p_max's own `widths * p0[:-1]`) -- a hard upper
         # bound on how much the loop's remaining terms from index i onward
@@ -223,7 +240,10 @@ def _z_grid():
         # sum of non-negative terms with the lower limit moving up), which
         # is what makes a single stopping index well-defined per call.
         term = _Z_WIDTHS * _Z_WEIGHTS[:-1]
+        _Z_TERM_WEIGHTS = term
         _Z_TAIL_BOUND = np.concatenate([np.cumsum(term[::-1])[::-1], [0.0]])
+        unit_matches = np.flatnonzero(z == 1.0)
+        _Z_UNIT_IDX = int(unit_matches[0]) if unit_matches.size else -1
     return _Z_GRID, _Z_WIDTHS, _Z_WEIGHTS, _Z_TAIL_BOUND
 
 
@@ -436,6 +456,16 @@ if _qmvn_inner_params[: len(_QMVN_INNER_PARAMS)] != _QMVN_INNER_PARAMS:
     )
 
 
+def _qmvn_with_cho(m, cho, lo, hi, rng, n_batches=10):
+    """Runs one randomized-QMC evaluation given an already-factored
+    `(cho, lo, hi)` from `_permuted_cholesky_numba`, so adaptive growth
+    rounds in `_qmvn_adaptive` do not redundantly recompute Cholesky."""
+    n = cho.shape[0]
+    q, n_qmc_samples = _cached_cbc_lattice(n - 1, max(m // n_batches, 1))
+    rndm = rng.random(size=(n_batches, n))
+    return _qmvn_inner(q, rndm, int(n_qmc_samples), int(n_batches), cho, lo, hi)
+
+
 def _qmvn_local(m, covar, low, high, rng, n_batches=10):
     """One randomized-QMC evaluation of the box probability
     P(low < X < high) for X ~ N(0, covar), using `m` total points split
@@ -475,10 +505,7 @@ def _qmvn_local(m, covar, low, high, rng, n_batches=10):
         # port's output is C-contiguous -- but this shouldn't silently
         # depend on that.
         cho = cho.copy()
-    n = cho.shape[0]
-    q, n_qmc_samples = _cached_cbc_lattice(n - 1, max(m // n_batches, 1))
-    rndm = rng.random(size=(n_batches, n))
-    return _qmvn_inner(q, rndm, int(n_qmc_samples), int(n_batches), cho, lo, hi)
+    return _qmvn_with_cho(m, cho, lo, hi, rng, n_batches=n_batches)
 
 
 # SciPy's own public adaptive driver (_qmvnt._qauto, used internally by
@@ -509,30 +536,33 @@ _QAUTO_START = 150
 
 def _qmvn_adaptive(cor_mat, low, high, rng, maxpts, abseps, n_batches=10):
     """Box probability P(low < X < high), X ~ N(0, cor_mat), via SciPy's
-    randomized-QMC kernel (_qmvn_local, which wraps the compiled
+    randomized-QMC kernel (_qmvn_with_cho, which wraps the compiled
     _qmvn_inner) driven by our own small-start adaptive loop (see
-    _QAUTO_START above) instead of SciPy's public _qauto. The successive
-    growth rounds are pooled as independent estimates (the `wt` weighting
-    below), which is another reason each round must draw fresh shifts from
-    `rng` rather than repeat one. Returns (prob, n_calls) -- n_calls counts
-    how many times the underlying kernel was invoked (usually 1,
-    occasionally more for boxes that need extra growth rounds to hit
-    abseps), used for profiling. Only
-    valid for cor_mat.shape[0] >= 3 (this codebase's build_cormat always
-    produces order=5)."""
+    _QAUTO_START above) instead of SciPy's public _qauto. Computes
+    `_permuted_cholesky_numba` once per box instead of once per growth
+    round. The successive growth rounds are pooled as independent estimates
+    (the `wt` weighting below), which is another reason each round must draw
+    fresh shifts from `rng` rather than repeat one. Returns (prob, n_calls)
+    -- n_calls counts how many times the underlying kernel was invoked
+    (usually 1, occasionally more for boxes that need extra growth rounds to
+    hit abseps), used for profiling. Only valid for cor_mat.shape[0] >= 3
+    (this codebase's build_cormat always produces order=5)."""
+    cho, lo, hi = _permuted_cholesky_numba(cor_mat, low, high)
+    if not cho.flags.c_contiguous:
+        cho = cho.copy()
     n_samples = 0
     n_calls = 0
     mi = _QAUTO_START
     prob = 0.0
     est_error = 1.0
     while est_error > abseps and n_samples < maxpts:
-        mi = round(np.sqrt(2) * mi)
-        pi, ei, ni = _qmvn_local(mi, cor_mat, low, high, rng, n_batches=n_batches)
+        mi = round(_SQRT2 * mi)
+        pi, ei, ni = _qmvn_with_cho(mi, cho, lo, hi, rng, n_batches=n_batches)
         n_samples += ni
         n_calls += 1
-        wt = 1.0 / (1 + (ei / est_error) ** 2)
+        wt = 1.0 / (1.0 + (ei / est_error) ** 2)
         prob += wt * (pi - prob)
-        est_error = np.sqrt(wt) * ei
+        est_error = math.sqrt(wt) * ei
     return prob, n_calls
 
 
@@ -618,6 +648,18 @@ def pmv_laplace(x, cor_mat, rng=None):
         if rng is None:
             rng = np.random.default_rng()
 
+        diag = np.diag(cor_mat)
+        # Union-bound short-circuit: when every coordinate sits >9 marginal
+        # SDs out (d <= 10 -> 2*d*Phi(-9) <= 2.3e-18 < float64 eps/2), the
+        # Gaussian box probability is exactly 1.0 in IEEE 754 float64.
+        if diag.shape[0] <= 10 and np.all(diag > 0.0):
+            min_z_score = float(np.min(abs_x / np.sqrt(diag)))
+        else:
+            min_z_score = 0.0
+
+        if min_z_score > _TRIVIAL_ONE_Z:
+            return 1.0
+
         p_norm, n_calls = _qmvn_adaptive(
             cor_mat, -abs_x, abs_x, rng, _PMV_CDF_MAXPTS, _PMV_CDF_EPS
         )
@@ -626,6 +668,9 @@ def pmv_laplace(x, cor_mat, rng=None):
             return p_norm
 
         z, widths, z_weights, tail_bound = _z_grid()
+        inv_sqrt_z = _Z_INV_SQRT
+        term_weights = _Z_TERM_WEIGHTS
+        unit_idx = _Z_UNIT_IDX
         # First index whose remaining-tail upper bound is already <= the
         # configured tolerance -- every p0[i] from there on is left at its
         # np.zeros_like default rather than spending a QMC integration on
@@ -635,6 +680,8 @@ def pmv_laplace(x, cor_mat, rng=None):
         # single cutoff index is well-defined.
         stop_idx = int(np.searchsorted(-tail_bound, -_PMV_TAIL_TOL, side="left"))
         p0 = np.zeros_like(z)
+        eps_base = _PMV_CDF_EPS
+        contrib_eps = eps_base * _PMV_WEIGHT_EPS_RATIO
         for i in range(stop_idx):
             weight = z_weights[i]
             if weight == 0.0:
@@ -643,10 +690,23 @@ def pmv_laplace(x, cor_mat, rng=None):
                 # QMC integration entirely rather than spend it on a result
                 # that's already determined. See _z_grid()'s comment.
                 continue
-            z0 = z[i]
-            scaled = abs_x / np.sqrt(z0)
+            inv_sz = inv_sqrt_z[i]
+            if min_z_score * inv_sz > _TRIVIAL_ONE_Z:
+                # Provably 1.0 in float64 via Bonferroni bound; skip QMC.
+                p0[i] = weight
+                continue
+            if i == unit_idx:
+                # z[i] == 1.0 -> scaled == abs_x, already evaluated as p_norm.
+                p0[i] = p_norm * weight
+                continue
+            scaled = abs_x * inv_sz
+            if contrib_eps > 0.0 and i < term_weights.shape[0]:
+                ci = term_weights[i]
+                abseps_i = max(eps_base, min(0.1, contrib_eps / ci)) if ci > 0.0 else 0.1
+            else:
+                abseps_i = eps_base
             pi, n_calls = _qmvn_adaptive(
-                cor_mat, -scaled, scaled, rng, _PMV_CDF_MAXPTS, _PMV_CDF_EPS
+                cor_mat, -scaled, scaled, rng, _PMV_CDF_MAXPTS, abseps_i
             )
             p0[i] = pi * weight
             cdf_evals += n_calls

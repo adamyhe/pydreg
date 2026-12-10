@@ -13,43 +13,19 @@ libraries).
 
 ---
 
-## 1. Peak-calling p-value (`stats.pmv_laplace`) — highest remaining wall-time lever
+## 1. Peak-calling p-value (`stats.pmv_laplace`) — *shipped on `pmv-laplace-opt`*
 
-On fast GPUs (L40S / A100), `peaks.call_peaks` accounts for 31–50% of total
-wall time, and `stats.pmv_laplace` is ~97.5% of block CPU time.
-
-### 1a. Exact short-circuit for provably-`1.0` small-$z$ boxes + hoisted Cholesky
-- **Opportunity**: By the Bonferroni union bound, for $X \sim \mathcal{N}(0, \Sigma)$
-  and symmetric box $[-s, s]$, $1 - P(-s < X < s) \le 2\sum_i \Phi(-s_i/\sqrt{\Sigma_{ii}})$.
-  Whenever $\min_i (|x_i|/\sqrt{\Sigma_{ii}})/\sqrt{z_i} > 9.0$, $1 - 10\Phi(-9.0) = 1.0$
-  exactly in IEEE 754 float64 (`max|1 - pi| = 0.0` empirically). Across realistic
-  dREG covariance matrices and peak scores, 19–35+ of the ~99 evaluated z-grid
-  points (`z <= 0.02..0.5`) satisfy this and currently execute full Cholesky +
-  QMC integration only to return `1.0`. Similarly, `p_norm` can short-circuit
-  when $\min_i (|x_i|/\sqrt{\Sigma_{ii}}) > 9.0$, and `z[45] == 1.0` can reuse
-  `p_norm`. Separately, `_permuted_cholesky_numba` can be hoisted out of
-  `_qmvn_adaptive`'s adaptive growth `while` loop so multi-round boxes don't
-  recompute the same factorization.
-- **Validation needed**: Update `test_pmv_laplace_tail_tol_zero_matches_long_standing_eval_count`
-  (which currently pins `n_evals == 272` before small-$z$ skipping) and confirm
-  end-to-end peak calling parity on Jurkat ChRO-seq / G1.
-
-### 1b. Weight-aware per-term `abseps` in `pmv_laplace`
-- **Opportunity**: `pmv_laplace` sums `c_i * pi` where `c_i = widths[i] * exp(-z[i])`
-  spans 5 orders of magnitude (`0.0736` at `z=1.0` down to `4.2e-7` at `z=14.0`).
-  `_qmvn_adaptive` currently enforces a flat `abseps = 1e-3` on `pi` even at
-  `z = 5..10`, spending 4–5 QMC growth rounds (~500–800 µs each) to reduce
-  `p_max` error by `~2e-8`. Because randomized QMC is unbiased, setting
-  `abseps_i = max(eps, min(0.1, eps_contrib / c_i))` avoids oversolving
-  negligible-weight terms without introducing the directional bias seen with
-  z-grid thinning.
-- **Preliminary measurement** (hard 5D Toeplitz box, 30 reps):
-  - `eps_contrib = 1e-5`: **1.37× faster**, mean diff `8.5e-6`, std `6.2e-5` (vs `5.9e-5` baseline).
-  - `eps_contrib = 2e-5`: **1.44× faster**, std `6.7e-5`.
-  - `eps_contrib = 5e-5`: **2.45× faster**, std `1.07e-4`.
-- **Validation needed**: Full-genome real-data benchmark across the 12 dREG
-  reference libraries confirming peak Jaccard index vs real dREG stays within
-  the existing seed-to-seed noise band (~0.9997).
+Implemented and validated on `Jurkat_ChROseq_1` (RTX 5080, `--cores 16 --seed 0`):
+- Exact Bonferroni union-bound short-circuit (`min(|x|/sd)/sqrt(z) > 9.0` →
+  exact `1.0` in float64) + `z == 1.0` reuse of `p_norm` + hoisted
+  `_permuted_cholesky_numba` across adaptive growth rounds.
+- Unbiased weight-aware per-term `abseps_i = max(eps, min(0.1, eps * 0.02 / c_i))`.
+- Measured on `Jurkat_ChROseq_1`: CDF evals **−31.6%** (7.67M → 5.25M),
+  `pmv_laplace` CPU **1.46× faster**, `calling peaks` wall time **1.52× faster**
+  (96.4 s → 63.6 s vs `v1.0.1`), end-to-end **4.96 min → 4.03 min (1.23×)**,
+  peak Jaccard vs real dREG **0.999793** (vs `v1.0.1`'s 0.999816).
+- **Remaining validation before merging**: spot-check peak Jaccard across the
+  full 12-library dREG benchmark set when convenient.
 
 ---
 

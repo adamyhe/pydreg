@@ -5703,3 +5703,44 @@ Post-PR wall-time breakdown on RTX 5080 (270.4 s total): GPU scoring is
 other stages combined (`load` + `infp` + `find_gap` + `broadpeak` +
 `write_outputs`) are now down to 23.5 s (8.7%). That makes `pmv_laplace`
 the clear next optimization target (see `docs/ROADMAP.md`).
+
+## 2026-12-09 (cont.) — `stats.pmv_laplace` exact $p=1$ short-circuit, hoisted Cholesky, and weight-aware `abseps` (1.46x faster `pmv_laplace`, 1.23x total vs `v1.0.1`)
+
+Targeted the single remaining non-GPU bottleneck from the profile above
+(`call_peaks`, 86.7 s / 32% of total wall time, 97.5% inside `pmv_laplace`):
+
+1. **Exact Bonferroni union-bound $p=1$ short-circuit**: For $X \sim \mathcal{N}(0, \Sigma)$
+   and symmetric box $[-s, s]^d$, $1 - P(-s < X < s) \le 2d\Phi(-z)$. At
+   $z = 9.0$ and $d \le 10$, $2d\Phi(-9.0) \le 2.3 \times 10^{-18} < \epsilon_{\text{f64}}/2$,
+   so $P = 1.0$ **exactly in IEEE 754 float64** (`max|1 - pi| = 0.0`).
+   `pmv_laplace` now short-circuits both `p_norm` (when `min(|x|/sd) > 9.0`,
+   0 QMC calls) and the leading small-$z$ grid points (19–35+ of the 99
+   evaluated z-grid points) without invoking QMC. Also reuses `p_norm` at
+   `z == 1.0` (`i = 45`) and precomputes `1 / sqrt(z)` and `widths * weights`
+   inside `_z_grid()`.
+2. **Hoisted `_permuted_cholesky_numba` out of `_qmvn_adaptive`'s growth loop**:
+   Multi-round adaptive boxes now factor `(cho, lo, hi)` once per box instead
+   of recomputing it on every growth iteration.
+3. **Unbiased weight-aware per-term `abseps`**: `p_max` sums `c_i * pi` where
+   `c_i = widths[i] * exp(-z[i])` spans 5 orders of magnitude (`0.0736` down to
+   `4.2e-7`). Using `abseps_i = max(eps, min(0.1, eps * 0.02 / c_i))` keeps
+   every main term (`c_i >= 0.02`, >91% of integral weight) at the full `eps`
+   (`1e-3`) while preventing multi-round QMC oversolving of tiny-weight tail
+   terms (`c_i ~ 1e-5..1e-3`). Because randomized QMC is unbiased, this adds
+   zero systematic bias (unlike rejected z-grid thinning).
+
+**End-to-end validation (`Jurkat_ChROseq_1`, RTX 5080, `--backend cupy --cores 16 --seed 0`):**
+
+| metric | `v1.0.1` | `perf-memory-vram-deps` | `pmv-laplace-opt` | vs `v1.0.1` |
+|---|---|---|---|---|
+| **End-to-end wall time** | 297.63 s (4.96 min) | 270.43 s (4.51 min) | **241.88 s (4.03 min)** | **-55.75 s (1.23x)** |
+| **Peak RSS** | 6.27 GiB | 4.87 GiB | **4.88 GiB** | **-1.39 GiB (-22%)** |
+| **Peak VRAM delta** | 1,997 MiB | 1,549 MiB | **1,385 MiB** | **-612 MiB (-31%)** |
+| `pmv_laplace` CDF evals | 7,670,855 | 7,668,126 | **5,246,220** | **-31.6%** |
+| `pmv_laplace` CPU time | 1,397.51 s | 1,331.79 s | **956.67 s** | **1.46x faster** |
+| `calling peaks` wall time | 96.43 s | 86.66 s | **63.55 s** | **1.52x faster (-32.9 s)** |
+| Significant peaks called | 48,170 | 48,171 | **48,172** | +2 (+0.004%) |
+| **Peak Jaccard vs real dREG** | **0.999816** | **0.999805** | **0.999793** | parity (`0.999872` vs `v1.0.1`) |
+
+Full pytest suite (including real RTX 5080 CUDA tests): 161 passed, 3 skipped
+(Metal-only).
