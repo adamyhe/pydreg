@@ -5634,3 +5634,44 @@ redundant multi-million-row `sort_values`, and per-chromosome DataFrame scans.
   Replaced by the zero-copy reader in `_safetensors_io.py`.
 - **Gated `zstandard` (23.9 MB) to `python_version < '3.14'`**: Python 3.14+
   uses stdlib `compression.zstd`.
+
+### 6. Real-hardware before/after validation (RTX 5080 + Ryzen 7 9800X3D)
+
+Head-to-head isolated subprocess comparison of `v1.0.1` (`git archive v1.0.1`)
+against this branch on the real pretrained SVR (`svm.model.safetensors.zst`,
+605,187 x 360 float64, 1.74 GB decompressed) on an NVIDIA GeForce RTX 5080
+(16 GB, CC 12.0) + AMD Ryzen 7 9800X3D (8C/16T):
+
+**Real SVR load + CuPy GPU scorer (4,096-query batch + 1,234-query ragged batch):**
+
+| metric | `v1.0.1` | branch | delta |
+|---|---|---|---|
+| `DREGModel` load time | 3.072 s | 1.899 s | **1.62x faster** (-1.17 s) |
+| Host peak RSS (`VmHWM`) after load | 3,609.1 MiB | 1,948.8 MiB | **-1,660 MiB (-46%)** |
+| `build_scorer("cupy")` time | 1.861 s | 0.118 s | **15.8x faster** (-1.74 s) |
+| Host peak RSS (`VmHWM`) after build | 3,909.5 MiB | 2,112.5 MiB | **-1,797 MiB (-46%)** |
+| CuPy memory pool after build | 1,666.8 MiB | 853.6 MiB | **-813 MiB (-49%)** |
+| Actual CUDA VRAM after build | 1,676.0 MiB | 856.0 MiB | **-820 MiB (-49%)** |
+| Actual CUDA VRAM after predict (4096 + 1234) | 1,684.0 MiB | 1,124.0 MiB | **-560 MiB (-33%)** |
+| Host peak RSS (`VmHWM`) after predict | 3,909.5 MiB | 2,493.3 MiB | **-1,416 MiB (-36%)** |
+| Accuracy vs float64 CPU reference (512 queries) | max 3.76e-5, mean 8.82e-6 | max 4.01e-5, mean 8.58e-6 | parity (slightly closer mean) |
+| Steady-state 4,096-pos fp32 / tf32 | 72.99 / 52.27 ms | 74.52 / 50.94 ms | parity |
+
+CUDA-event kernel breakdown on RTX 5080 (4,096 queries, all 605,187 SVs):
+- fp32: cuBLAS `sgemm` 56.94 ms (81.3%), `pydreg_rbf_gemv` 13.11 ms (18.7%, ~756 GB/s = ~79% of theoretical peak GDDR7 bandwidth).
+- tf32: cuBLAS `sgemm` 39.17 ms (75.0%), `pydreg_rbf_gemv` 13.04 ms (25.0%).
+
+**5M-position peaks data path (24 chroms, 8 numba threads) + 249 Mb chr1 infp phase+dedupe:**
+
+| stage | `v1.0.1` | branch | delta |
+|---|---|---|---|
+| `find_gap_infp` time (5M -> 2.37M gaps) | 13.387 s | 2.536 s | **5.28x faster** (-10.9 s) |
+| `find_gap_infp` host `VmHWM` | 2,281.3 MiB | 514.8 MiB (+0 MiB) | **-1,767 MiB** |
+| `get_broadpeak_summary` (382k peaks) | 8.755 s | 4.917 s | **1.78x faster** (-3.8 s) |
+| `_peak_calling_tasks` setup (3,727 blocks) | 3.987 s | 0.131 s | **30.4x faster** (-3.86 s) |
+| `infp` chr1 phase+dedupe (249 Mb -> 1.01M pos) | 0.248 s | 0.054 s | **4.59x faster** |
+
+All output counts (`n_gap`, `n_broad`, `n_tasks`, `n_chr1_centers`) matched identically.
+Both real-GPU pytest cases (`test_cupy_fused_kernel_matches_reference_on_real_gpu`
+and `test_cupy_float32_scorer_unaffected_by_a_tf32_scorer_on_real_gpu`) also
+passed on the RTX 5080.
