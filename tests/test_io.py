@@ -172,3 +172,42 @@ def test_check_bigwig_point_check_needs_two_chromosomes(array_reader):
     vals = np.zeros(1_200_000, dtype=np.float32)
     vals[: 1_200_000 // 100 * 100].reshape(-1, 100)[:, :30] = 1
     assert io.check_bigwig(array_reader({"chr1": vals})) == []
+
+
+def test_restrict_to_chrom_bounds_drops_out_of_range_points(caplog):
+    df = pd.DataFrame(
+        {"chrom": ["chr1", "chr1", "chr1", "chr1", "chrX"],
+         "start": [-100, 0, 999, 1000, 5],
+         "end": [-99, 1, 1000, 1001, 6],
+         "score": [1.0, 2.0, 3.0, 4.0, 5.0]}
+    )
+    with caplog.at_level("WARNING", logger="pydreg.io"):
+        out = io.restrict_to_chrom_bounds(df, {"chr1": 1000}, label="points")
+    assert out["start"].tolist() == [0, 999]
+    assert out["score"].tolist() == [2.0, 3.0]
+    assert "dropping 3 of 5 points" in caplog.text
+    assert len(df) == 5  # input untouched
+
+
+def test_restrict_to_chrom_bounds_clips_peaks():
+    df = pd.DataFrame(
+        {"chr": ["chr1", "chr1", "chr1", "chr1"],
+         "start": [-50, 100, 950, 1000],
+         "end": [20, 200, 1015, 1010],
+         "score": [0.9, 0.8, 0.7, 0.6]}
+    )
+    out = io.restrict_to_chrom_bounds(df, {"chr1": 1000}, clip=True)
+    assert out["start"].tolist() == [0, 100, 950]
+    assert out["end"].tolist() == [20, 200, 1000]
+    assert out["score"].tolist() == [0.9, 0.8, 0.7]
+    assert out["start"].dtype == df["start"].dtype
+    assert df["start"].tolist() == [-50, 100, 950, 1000]  # input untouched
+
+
+def test_restrict_to_chrom_bounds_returns_in_bounds_input_unchanged(caplog):
+    df = pd.DataFrame({"chrom": ["chr1"], "start": [0], "end": [1000], "score": [1.0]})
+    with caplog.at_level("WARNING", logger="pydreg.io"):
+        assert io.restrict_to_chrom_bounds(df, {"chr1": 1000}) is df
+        assert io.restrict_to_chrom_bounds(df, {"chr1": 1000}, clip=True) is df
+    assert caplog.text == ""
+    assert io.restrict_to_chrom_bounds(None, {"chr1": 1000}) is None

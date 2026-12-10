@@ -387,7 +387,14 @@ def _write_outputs(out_prefix, bw_plus, dense_infp, raw_peak, peak_bed, cores=1)
     sizes = bw_plus.chrom_sizes
     chrom_col, start_col, end_col = dense_infp.columns[:3]
 
-    infp_out = dense_infp[[chrom_col, start_col, end_col, "score", "infp"]]
+    # Only the written files are restricted to chromosome bounds; the
+    # in-memory results keep R's out-of-range gap-filled positions (see
+    # io.restrict_to_chrom_bounds and GitHub issue #40).
+    infp_out = io.restrict_to_chrom_bounds(
+        dense_infp[[chrom_col, start_col, end_col, "score", "infp"]],
+        sizes,
+        label="informative/gap-filled positions",
+    )
     bedgz_tasks = []
     bigwig_tasks = [
         partial(
@@ -403,6 +410,12 @@ def _write_outputs(out_prefix, bw_plus, dense_infp, raw_peak, peak_bed, cores=1)
     # sentinel rows (peaks too narrow for a p-value) never reach the file,
     # though they stay in the in-memory result, as they do in R.
     raw_out = None if raw_peak is None else raw_peak[raw_peak["prob"] != -1]
+    raw_out = io.restrict_to_chrom_bounds(
+        raw_out, sizes, clip=True, label="raw peaks"
+    )
+    peak_bed = io.restrict_to_chrom_bounds(
+        peak_bed, sizes, clip=True, label="significant peaks"
+    )
     if raw_out is not None and len(raw_out) > 0:
         bedgz_tasks.append(
             partial(io.write_bed_gz, raw_out, f"{out_prefix}.dREG.raw.peak.bed.gz")

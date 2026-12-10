@@ -6,9 +6,12 @@ figwig directly. pydreg.infp and pydreg.features never open file handles
 themselves either way; they only ever receive already-open readers.
 """
 
+import logging
+
 import numpy as np
 from figwig import BigWigWriter
 
+logger = logging.getLogger(__name__)
 
 _N_JOBS = 1
 
@@ -179,6 +182,65 @@ def check_bigwig(bw, seed=0):
             "looks like reads were mapped to regions, not single 3' positions"
         )
     return failures
+
+
+def restrict_to_chrom_bounds(df, sizes, clip=False, label="intervals"):
+    """Returns `df` (first three columns chrom, start, end) restricted to
+    `[0, sizes[chrom]]`, logging a warning with the count of rows changed.
+
+    clip=False drops every row that isn't fully inside its chromosome --
+    for single-position tracks (informative/gap-filled positions), where
+    a clipped point would no longer sit on its grid and could collide
+    with another point at the edge. clip=True instead truncates intervals
+    to the chromosome and drops only those left empty -- for peaks, where
+    a real peak touching the edge should survive. Rows on chromosomes
+    absent from `sizes` are dropped either way.
+
+    Exists because peaks.find_gap_infp reproduces R's score-scaled gap
+    filling, which can place points up to ~800bp past a chromosome's end
+    or below 0 (GitHub issue #40; dREG's own R has the same behavior and
+    its bedGraphToBigWig call fails silently). Those positions are kept
+    in pydreg's in-memory results for parity with R; only the written
+    files are restricted, since BED/bigWig intervals outside a chromosome
+    are invalid (figwig rejects them outright). Returns `df` itself,
+    unchanged and uncopied, when every row is already in bounds."""
+    if df is None or len(df) == 0:
+        return df
+    chrom_col, start_col, end_col = df.columns[0], df.columns[1], df.columns[2]
+    size = df[chrom_col].map(sizes)
+    known = size.notna().to_numpy()
+    size = size.fillna(0).to_numpy()
+    starts = df[start_col].to_numpy()
+    ends = df[end_col].to_numpy()
+
+    if not clip:
+        keep = known & (starts >= 0) & (ends <= size)
+        n_bad = int((~keep).sum())
+        if n_bad == 0:
+            return df
+        logger.warning(
+            "dropping %d of %d %s outside their chromosome's bounds",
+            n_bad, len(df), label,
+        )
+        return df[keep]
+
+    new_starts = np.maximum(starts, 0).astype(starts.dtype, copy=False)
+    new_ends = np.minimum(ends, size).astype(ends.dtype, copy=False)
+    keep = known & (new_ends > new_starts)
+    changed = keep & ((new_starts != starts) | (new_ends != ends))
+    n_dropped = int((~keep).sum())
+    n_clipped = int(changed.sum())
+    if n_dropped == 0 and n_clipped == 0:
+        return df
+    logger.warning(
+        "clipping %d and dropping %d of %d %s extending outside their "
+        "chromosome's bounds",
+        n_clipped, n_dropped, len(df), label,
+    )
+    df = df.copy()
+    df[start_col] = new_starts
+    df[end_col] = new_ends
+    return df[keep]
 
 
 def write_bed_gz(df, path, columns=None):

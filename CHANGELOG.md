@@ -14,7 +14,29 @@ approaches that were tried and rejected, are in
 
 ## [Unreleased]
 
+## [1.0.1] - 2026-12-09
+
+Fixes a crash when writing `.dREG.infp.bw` on some tracks. Called peaks are
+unchanged.
+
+### Fixed
+- pydreg no longer fails at the end of a run with `ValueError: interval ...
+  past its length` when a gap-filled candidate position falls outside its
+  chromosome ([#40](https://github.com/adamyhe/pydreg/issues/40)). Gap
+  filling, ported unchanged from dREG's R `find_gap_infp`, can place
+  positions up to ~800 bp past a chromosome's end or below 0; dREG's own
+  `bedGraphToBigWig` step fails on them too, without reporting it. These
+  positions are now dropped from `.dREG.infp.bw`, and any peak extending
+  past a chromosome edge is clipped to it in the peak `.bed.gz`/`.bw`
+  files, each with a logged warning. Only the written files change: the
+  positions still take part in peak calling exactly as in dREG, and
+  `pipeline.run`'s returned DataFrames are unchanged. On the track from the
+  issue, one position was dropped and every peak output was identical to
+  the unpatched run's.
+
 ### Added
+- Regression tests for #40: `io.restrict_to_chrom_bounds`, and a full
+  `_write_outputs` run on the issue's out-of-range chr2R positions.
 - Tests that `call_peaks` passes `pmv_laplace_cdf_maxpts` and
   `pmv_laplace_cdf_eps` through to the p-value calculation, and that
   `stats.set_pmv_laplace_cdf_options` rejects invalid values.
@@ -280,7 +302,8 @@ five GPUs.
   RF-assisted peak calling, FDR filtering, output writing), with the
   pretrained models hosted on Hugging Face.
 
-[Unreleased]: https://github.com/adamyhe/pydreg/compare/v1.0.0...HEAD
+[Unreleased]: https://github.com/adamyhe/pydreg/compare/v1.0.1...HEAD
+[1.0.1]: https://github.com/adamyhe/pydreg/compare/v1.0.0...v1.0.1
 [1.0.0]: https://github.com/adamyhe/pydreg/compare/v0.4.0...v1.0.0
 [0.4.0]: https://github.com/adamyhe/pydreg/compare/v0.3.4...v0.4.0
 [0.3.4]: https://github.com/adamyhe/pydreg/compare/v0.3.3...v0.3.4
