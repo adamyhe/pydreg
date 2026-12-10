@@ -1,0 +1,23 @@
+	Command being timed: "/home2/ayh8/pydreg/.venv/bin/pydreg /workdir/ayh8/pydreg_bench/data/K562_groseq.pl.bw /workdir/ayh8/pydreg_bench/data/K562_groseq.mn.bw /workdir/ayh8/pydreg_bench_1.1/output/cuda/nvidia-titan-xp/fp32/K562_groseq -v --no-progress --backend cupy --cores 16 --seed 0"
+	User time (seconds): 2710.31
+	System time (seconds): 42.00
+	Percent of CPU this job got: 476%
+	Elapsed (wall clock) time (h:mm:ss or m:ss): 9:37.18
+	Average shared text size (kbytes): 0
+	Average unshared data size (kbytes): 0
+	Average stack size (kbytes): 0
+	Average total size (kbytes): 0
+	Maximum resident set size (kbytes): 3579892
+	Average resident set size (kbytes): 0
+	Major (requiring I/O) page faults: 12
+	Minor (reclaiming a frame) page faults: 794639
+	Voluntary context switches: 738272
+	Involuntary context switches: 535589
+	Swaps: 0
+	File system inputs: 40328
+	File system outputs: 459792
+	Socket messages sent: 0
+	Socket messages received: 0
+	Signals delivered: 0
+	Page size (bytes): 4096
+	Exit status: 0
