@@ -345,3 +345,63 @@ def test_write_outputs_drops_raw_peak_sentinel_rows(tmp_path):
         rows = [line.split("\t") for line in f.read().splitlines()]
     assert [r[1] for r in rows] == ["0", "40"]
     assert len(raw_peak) == 3  # the in-memory result is left untouched
+
+
+def test_write_outputs_survives_gap_filled_positions_outside_chromosome(tmp_path):
+    """GitHub issue #40: find_gap_infp's score-scaled gap filling (ported
+    as-is from R) places points past a chromosome's end and below 0, which
+    used to crash the .dREG.infp.bw write. Every output must now be
+    written, restricted to the chromosome, with in-memory results intact."""
+    import gzip
+
+    from figwig import BigWigReader
+
+    from pydreg.peaks import find_gap_infp
+
+    L = 25286936  # dm6 chr2R, the issue's failing chromosome
+    infp = pd.DataFrame(
+        {"chrom": ["chr2R"] * 4,
+         "start": [100, 700, L - 786, L - 186],
+         "end": [101, 701, L - 785, L - 185],
+         "score": [0.1, 1.0, 1.0, 0.1]}
+    )
+    gap = find_gap_infp(infp, threshold=0.2)
+    # The R-parity behavior that triggers the bug is still there upstream.
+    assert (gap["start"] < 0).sum() == 2
+    assert gap["end"].max() == 25286951
+
+    gap["score"] = 0.5
+    gap["infp"] = 0
+    dense_infp = pd.concat([infp.assign(infp=1), gap], ignore_index=True)
+    dense_infp = dense_infp.sort_values(["chrom", "start"]).reset_index(drop=True)
+    peak_bed = pd.DataFrame(
+        {"chr": ["chr2R", "chr2R"], "start": [-100, L - 786],
+         "end": [701, L + 15], "score": [1.0, 1.0], "prob": [0.01, 0.02]}
+    )
+    raw_peak = peak_bed.rename(columns={"chr": "chrom"})
+    dense_before = dense_infp.copy()
+    peak_before = peak_bed.copy()
+
+    out_prefix = str(tmp_path / "out")
+    pipeline._write_outputs(
+        out_prefix, _FakeChromReader({"chr2R": L}), dense_infp, raw_peak, peak_bed
+    )
+
+    r = BigWigReader(f"{out_prefix}.dREG.infp.bw")
+    assert r.chrom_sizes == {"chr2R": L}
+    n_in_bounds = int(((dense_infp["start"] >= 0) & (dense_infp["end"] <= L)).sum())
+    head = r.read(["chr2R"], [0], width=2000, missing=0.0)[0]
+    tail = r.read(["chr2R"], [L - 2000], width=2000, missing=0.0)[0]
+    assert int((head != 0).sum() + (tail != 0).sum()) == n_in_bounds
+    assert tail[-36] == 0.5  # last in-bounds gap point, at L - 36
+    assert not tail[-35:].any()
+
+    for suffix in ("raw.peak", "peak.full", "peak.score", "peak.prob"):
+        with gzip.open(f"{out_prefix}.dREG.{suffix}.bed.gz", "rt") as f:
+            rows = [line.split("\t") for line in f.read().splitlines()]
+        assert [(int(x[1]), int(x[2])) for x in rows] == [(0, 701), (L - 786, L)]
+    for suffix in ("peak.score", "peak.prob"):
+        BigWigReader(f"{out_prefix}.dREG.{suffix}.bw")
+
+    pd.testing.assert_frame_equal(dense_infp, dense_before)
+    pd.testing.assert_frame_equal(peak_bed, peak_before)
