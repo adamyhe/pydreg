@@ -9,6 +9,7 @@ import gc
 import logging
 import sys
 import time
+import types
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from functools import partial
@@ -321,6 +322,22 @@ def run(
             desc="scoring informative positions",
         )
 
+    # On GPU backends (cupy/mlx), the first-batch smoke test has already run
+    # and validated during informative-position scoring above, and the GPU
+    # scorer holds its own float32 device weights. Drop the 1.62 GiB host
+    # float64 SV weights now (keeping only the tiny zoom-layout metadata
+    # needed by extract_features_batch) so peak host RSS during get_dense_infp
+    # is ~1.6 GiB lower.
+    if scorer.backend in ("cupy", "mlx") and len(infp_bed) > 0:
+        feature_layout = types.SimpleNamespace(
+            window_sizes=model.window_sizes,
+            half_n_windows=model.half_n_windows,
+        )
+        model._scorer_cache.clear()
+        del model
+        model = feature_layout
+        gc.collect()
+
     def score_fn(bed_df, desc="scoring"):
         return _score_positions(
             bw_plus,
@@ -334,8 +351,15 @@ def run(
         )
 
     logger.info("densifying and merging into broad peaks...")
+    # Hand ownership of infp_bed to get_dense_infp (dropping pipeline.run's
+    # local reference) so get_dense_infp can free it immediately after
+    # building newinfp, before sorting and 10bp densification.
+    infp_bed_box = [infp_bed]
+    del infp_bed
     with _timed("densifying and merging into broad peaks"):
-        dense_infp, peak_broad, min_score = peaks.get_dense_infp(infp_bed, score_fn)
+        dense_infp, peak_broad, min_score = peaks.get_dense_infp(
+            infp_bed_box.pop(), score_fn
+        )
     logger.info(
         "min_score=%.4f, %d dense positions, %s broad peaks",
         min_score,
@@ -343,11 +367,10 @@ def run(
         "0" if peak_broad is None else len(peak_broad),
     )
 
-    # Scoring is finished; drop the 1.62 GiB SVR weights, the initial
-    # infp_bed table, and any GPU scorer allocations before peak calling
-    # forks worker processes.
+    # Scoring is finished; drop the remaining scorer / model references and
+    # release any GPU allocator caches before peak calling forks workers.
     backend_used = scorer.backend
-    del infp_bed, score_fn, scorer, model
+    del score_fn, scorer, model
     gc.collect()
     _release_gpu_memory(backend_used)
 

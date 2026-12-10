@@ -36,7 +36,7 @@ For one library (Jurkat ChRO-seq replicate 1, about 5M informative positions), w
 | NVIDIA Titan Xp | 13.7 min | n/a | 5.8 GiB | 0.99979 |
 | Apple M5, `mlx` | 27.2 min | 18.1 min (1.50x) | 4.9 GiB | 0.99951 (0.99469) |
 
-The NVIDIA runs used 16 CPU cores and the M5 run used its 10. dREG took 72 min on this library on the Titan Xp node. Peak calling runs on the CPU, so the host CPU matters too: the A100's node is slower than the L40S's here. Without `--tf32`, every NVIDIA GPU gives identical output. Full logs are in [`figures/benchmark_results/1.0/`](../figures/benchmark_results/1.0/). On an NVIDIA RTX 5080 (Ryzen 7 9800X3D, 16 threads), the post-1.0.1 memory/data-path pass cut `Jurkat_ChROseq_1` from 4.96 min / 6.27 GiB RSS / ~2.0 GiB VRAM delta down to **4.51 min / 4.87 GiB RSS / ~1.55 GiB VRAM delta** at 0.99981 Jaccard vs dREG (see [`PERF_LOG.md`](PERF_LOG.md)).
+The NVIDIA runs used 16 CPU cores and the M5 run used its 10. dREG took 72 min on this library on the Titan Xp node. Peak calling runs on the CPU, so the host CPU matters too: the A100's node is slower than the L40S's here. Without `--tf32`, every NVIDIA GPU gives identical output. Full logs are in [`figures/benchmark_results/1.0/`](../figures/benchmark_results/1.0/). On an NVIDIA RTX 5080 (Ryzen 7 9800X3D, 16 threads), the post-1.0.1 optimization passes cut `Jurkat_ChROseq_1` from 4.96 min / 6.27 GiB RSS / ~2.0 GiB VRAM delta down to **4.03–4.09 min / 3.96 GiB RSS / ~1.39–1.55 GiB VRAM delta** at 0.99979 Jaccard vs dREG (see [`PERF_LOG.md`](PERF_LOG.md)).
 
 ## Where the time goes
 
@@ -333,22 +333,25 @@ on the machine.
   deduplicates per chromosome via binary search instead of building a
   multi-million-tuple Python set and `MultiIndex`, candidate slicing uses
   single-pass chromosome boundaries and skips redundant multi-million-row
-  sorts, and `pipeline.run()` releases the SVR weights, initial position
-  table, and GPU memory pools once scoring finishes—before CPU peak
-  calling forks worker processes.
+  sorts, GPU runs drop the 1.62 GiB host float64 SVR weights right after
+  informative-position scoring validates (before `get_dense_infp` runs),
+  and `pipeline.run()` frees GPU memory pools before CPU peak calling
+  forks worker processes.
 - **Writing output files** runs both `.bed.gz` and `.bw` writes
   concurrently in threads (both `pysam.tabix_index` and
   `figwig.BigWigWriter` release the GIL), avoiding pickling the
   multi-million-row score table across processes. A large debugging-only
   output (a BED copy of the per-position scores) was dropped.
-- **Lighter default install:** `statsmodels` (replaced by SciPy's
-  `false_discovery_control` + pure NumPy) and `safetensors` are no longer
-  runtime dependencies, `scikit-learn` is an optional extra
-  (`pydreg[sklearn]`), and `zstandard` is skipped on Python 3.14+ in favor
-  of stdlib `compression.zstd`.
+- **Lighter default install & fast CLI startup:** `statsmodels` (replaced
+  by SciPy's `false_discovery_control` + pure NumPy) and `safetensors` are
+  no longer runtime dependencies, `scikit-learn` is an optional extra
+  (`pydreg[sklearn]`), `zstandard` is skipped on Python 3.14+ in favor of
+  stdlib `compression.zstd`, `pydreg[gpu]` pulls only the CUDA toolkit
+  components pydreg actually loads (`cublas`, `cudart`, `nvrtc` — ~1.54 GB
+  smaller than `cupy-cuda12x[ctk]`), and `pydreg --help` avoids importing
+  SciPy/Numba/pandas (~66 ms vs ~1.1 s).
 
-For planned follow-up optimizations (such as `pmv_laplace` short-circuiting
-and slimming the `[gpu]` CUDA toolkit extra), see [`ROADMAP.md`](ROADMAP.md).
+For remaining optional/trade-off ideas, see [`ROADMAP.md`](ROADMAP.md).
 
 ## Troubleshooting: "CUDA versions below 12 are not supported"
 
@@ -357,9 +360,12 @@ one on the system instead. On a machine that has an NVIDIA driver but no
 separately installed toolkit, it then fails with a confusing message
 claiming the CUDA version is too old, even when `nvidia-smi` reports
 CUDA 12. (`nvidia-smi` reports what the driver supports, not whether a
-toolkit is installed.) pydreg's `[gpu]` extra installs CuPy with its
-`[ctk]` option, which pulls in the toolkit as ordinary pip packages. If you
-install CuPy yourself, install `cupy-cuda12x[ctk]`.
+toolkit is installed.) pydreg's `[gpu]` extra installs CuPy alongside
+`cuda-toolkit[cublas,cudart,nvrtc]==12.*`, which provides the exact CUDA
+12.x libraries pydreg uses as ordinary pip packages (~1.54 GB smaller than
+the full `cupy-cuda12x[ctk]` bundle). If you install CuPy yourself, install
+`cupy-cuda12x` with `cuda-toolkit[cublas,cudart,nvrtc]==12.*` (or
+`cupy-cuda12x[ctk]`).
 
 ## Reproducing these results
 

@@ -359,17 +359,25 @@ def _wrap_sklearn_like(dreg_model, sk_predict, backend_name, rtol=1e-4, atol=1e-
     sklearn (genuinely float64). build_scorer() passes the looser
     CUPY_SMOKE_TEST_ATOL for "cupy" specifically -- see that constant's
     comment for why (deliberately float32, not a bug)."""
+    x_center = dreg_model.x_center
+    x_scale = dreg_model.x_scale
+    y_scale = dreg_model.y_scale
+    y_center = dreg_model.y_center
+    # Hold a reference to dreg_model only until the first-batch smoke test
+    # succeeds; dropping it afterward lets pipeline.run() free the 1.62 GiB
+    # host float64 SV matrix on GPU backends before densification begins.
+    validation_model = dreg_model
     validated = False
 
     def predict_fn(X):
-        nonlocal validated
-        X_scaled = (X - dreg_model.x_center) / dreg_model.x_scale
+        nonlocal validated, validation_model
+        X_scaled = (X - x_center) / x_scale
         y_scaled = np.asarray(sk_predict(X_scaled))
-        y = y_scaled * dreg_model.y_scale + dreg_model.y_center
+        y = y_scaled * y_scale + y_center
 
         if not validated:
             sample = X[: min(len(X), 8)]
-            reference = dreg_model.predict(sample)
+            reference = validation_model.predict(sample)
             candidate = np.asarray(y[: len(sample)], dtype=float)
             if (
                 candidate.shape != reference.shape
@@ -383,13 +391,14 @@ def _wrap_sklearn_like(dreg_model, sk_predict, backend_name, rtol=1e-4, atol=1e-
                 )
                 detail = ""
                 if backend_name != "sklearn" and candidate.shape == reference.shape:
-                    detail = _sklearn_cross_check_detail(dreg_model, sample, reference)
+                    detail = _sklearn_cross_check_detail(validation_model, sample, reference)
                 raise BackendUnavailable(
                     f"{backend_name} backend predictions do not match the NumPy reference "
                     f"on a first-batch smoke test (max_abs_diff={max_abs:.6g}){detail}; "
                     "use --backend numpy until this backend conversion is fixed"
                 )
             validated = True
+            validation_model = None
         return y
 
     return predict_fn

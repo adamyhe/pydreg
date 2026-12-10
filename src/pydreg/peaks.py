@@ -252,12 +252,13 @@ def get_dense_infp(infp_bed, score_fn, threshold=0.05):
     gap-filled/densified)."""
     chrom_col, start_col, end_col, score_col = infp_bed.columns[:4]
 
-    negative = infp_bed[score_col][infp_bed[score_col] < 0].to_numpy()
-    zeros = infp_bed[score_col][infp_bed[score_col] == 0].to_numpy()
+    score_values = infp_bed[score_col].to_numpy()
+    negative = score_values[score_values < 0]
+    zeros = score_values[score_values == 0]
     noise = np.concatenate([negative, np.abs(negative), zeros])
     sigma = stats.get_laplace_sigma(noise)
     min_score = stats.get_laplace_quantile(sigma, 0.001)
-    score_values = infp_bed[score_col].to_numpy()
+    n_neg, n_zero, n_noise = len(negative), len(zeros), len(noise)
     finite_scores = score_values[np.isfinite(score_values)]
     if finite_scores.size:
         logger.info(
@@ -268,18 +269,20 @@ def get_dense_infp(infp_bed, score_fn, threshold=0.05):
             np.median(finite_scores),
             np.quantile(finite_scores, 0.99),
             np.max(finite_scores),
-            len(negative),
-            len(zeros),
-            len(noise),
+            n_neg,
+            n_zero,
+            n_noise,
             f"{sigma:.6g}" if np.isfinite(sigma) else "nan",
         )
     else:
         logger.warning("informative scores contain no finite values")
+    # Release multi-million-element temporary arrays before gap-fill/densify.
+    del negative, zeros, noise, finite_scores, score_values
 
     if not np.isfinite(min_score):
         raise ValueError(
             "could not estimate finite min_score from negative/zero score tail "
-            f"(negative={len(negative)}, zero={len(zeros)}); this usually means "
+            f"(negative={n_neg}, zero={n_zero}); this usually means "
             "the scoring backend or input/model convention is wrong"
         )
 
@@ -290,14 +293,22 @@ def get_dense_infp(infp_bed, score_fn, threshold=0.05):
         gap_bed = gap_bed[["chrom", "start", "end"]]
         gap_bed.columns = [chrom_col, start_col, end_col]
         gap_bed[score_col] = score_fn(gap_bed, desc="scoring gap-filled positions")
-        gap_bed["infp"] = 0
-        infp_flagged = infp_bed.copy()
-        infp_flagged["infp"] = 1
-        newinfp = pd.concat([gap_bed, infp_flagged], ignore_index=True)
+        n_gap = len(gap_bed)
+        # Concatenate directly without copying infp_bed first, then attach a
+        # compact int8 infp flag (8x smaller than int64).
+        newinfp = pd.concat([gap_bed, infp_bed], ignore_index=True)
+        del gap_bed
+        infp_bed = None
+        infp_flag = np.empty(len(newinfp), dtype=np.int8)
+        infp_flag[:n_gap] = 0
+        infp_flag[n_gap:] = 1
+        newinfp["infp"] = infp_flag
+        del infp_flag
     else:
         newinfp = infp_bed.copy()
-        newinfp["infp"] = 1
-    newinfp = newinfp.sort_values([chrom_col, start_col], kind="stable").reset_index(
+        infp_bed = None
+        newinfp["infp"] = np.int8(1)
+    newinfp = _ensure_sorted_by_chrom_start(newinfp, chrom_col, start_col).reset_index(
         drop=True
     )
 
@@ -366,8 +377,9 @@ def _pred_dense_infp(
     if len(r_dense) == 0:
         return newinfp
 
-    r_dense["infp"] = 0
+    r_dense["infp"] = np.int8(0)
     newinfp = pd.concat([newinfp, r_dense], ignore_index=True)
+    del r_dense
     return newinfp.sort_values([chrom_col, start_col], kind="stable").reset_index(
         drop=True
     )

@@ -958,3 +958,23 @@ def test_explicit_sklearn_build_scorer_suggests_optional_extra(monkeypatch):
     monkeypatch.setitem(sys.modules, "sklearn.svm", None)
     with pytest.raises(backend.BackendUnavailable, match=r"pydreg\[sklearn\]"):
         backend.build_scorer(_tiny_svr_model(), "sklearn")
+
+
+def test_wrap_sklearn_like_releases_model_reference_after_smoke_test():
+    import gc
+    import weakref
+
+    model = TinyDREGModel()
+    ref = weakref.ref(model)
+
+    def sk_predict(X_scaled):
+        return X_scaled[:, 0] - 2 * X_scaled[:, 1]
+
+    predict = backend._wrap_sklearn_like(model, sk_predict, "fake")
+    X = np.array([[1.0, -1.0], [3.0, 7.0]])
+    predict(X)
+    del model
+    gc.collect()
+    assert ref() is None
+    # Subsequent calls must still work using the retained scaling parameters.
+    np.testing.assert_allclose(predict(X), TinyDREGModel().predict(X))

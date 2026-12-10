@@ -5744,3 +5744,49 @@ Targeted the single remaining non-GPU bottleneck from the profile above
 
 Full pytest suite (including real RTX 5080 CUDA tests): 161 passed, 3 skipped
 (Metal-only).
+
+## 2026-12-09 (cont.) — Early `model.SV` release, `get_dense_infp` RSS cleanup, slim `[gpu]` CUDA extras, lazy CLI imports, and micro-opt measurements
+
+### 1. Shipped on `rss-and-slim-gpu`
+
+- **Early release of host `model.SV` (1.62 GiB) on GPU backends**
+  (`backend.py`, `pipeline.py`): `_wrap_sklearn_like` now captures the four
+  tiny scaling arrays (`x_center`, `x_scale`, `y_scale`, `y_center`) and
+  clears its `validation_model` reference as soon as chunk 0 passes the smoke
+  test. In `pipeline.run()`, once informative-position scoring finishes on
+  `cupy`/`mlx`, `model` is replaced by a tiny `(window_sizes, half_n_windows)`
+  layout namespace and `model._scorer_cache.clear(); del model; gc.collect()`
+  frees the 1.62 GiB float64 `SV` array *before* `peaks.get_dense_infp` runs.
+- **`get_dense_infp` copy & retention cleanup** (`peaks.py`, `pipeline.py`):
+  Dropped `infp_bed.copy()` before `pd.concat`, stored the `infp` 0/1 flag as
+  `np.int8` (8x smaller than `int64`), freed temporary score arrays
+  (`negative`, `zeros`, `noise`, `finite_scores`) immediately after computing
+  `min_score`, and handed `pipeline.run()`'s private `infp_bed` reference into
+  `get_dense_infp` so it can be freed right after building `newinfp`.
+- **End-to-end validation (`Jurkat_ChROseq_1`, RTX 5080, `--backend cupy --cores 16 --seed 0`)**:
+  - Peak RSS (`/usr/bin/time -v`): **4,995.9 MiB (4.88 GiB) -> 4,057.0 MiB
+    (3.96 GiB)** — another **-939 MiB**, bringing total RSS savings vs
+    `v1.0.1` (6.27 GiB) to **-2,360 MiB (-36.8%)**.
+  - Identical peak calls (48,172 peaks, **0.999793** Jaccard vs real dREG,
+    0.999872 vs `v1.0.1`).
+- **Slimmed `pydreg[gpu]` by ~1.54 GB** (`pyproject.toml`):
+  Verified via `/proc/self/maps` on a real RTX 5080 fp32 + tf32 run that
+  pydreg loads only `libcublas`, `libcublasLt`, `libnvrtc`, and
+  `libnvrtc-builtins` from pip's NVIDIA packages — never `cufft` (294 MB),
+  `curand` (169 MB), `cusolver` (495 MB), `cusparse` (487 MB), or `nvjitlink`
+  (96 MB). Replaced `cupy-cuda12x[ctk]` with `cupy-cuda12x>=13.0` +
+  `cuda-toolkit[cublas,cudart,nvrtc]==12.*`.
+- **Lazy CLI imports** (`cli.py`): Deferred `pipeline`/`stats` imports via
+  PEP 562 `__getattr__`, dropping `pydreg --help` from **~1,068 ms -> 66 ms**
+  with zero heavy imports (`scipy`, `numba`, `pandas`) on `--help`.
+
+### 2. Measured and not adopted (diminishing returns)
+
+| candidate | isolated benchmark | projected `Jurkat_ChROseq_1` saving | verdict |
+|---|---|---|---|
+| Dual-strand `features._binned_sums_batch_numba` | 1.99 -> 1.38 ms / 4,096 pos (**1.44x**, 8T) | **1.15 s** (0.0 s GPU wall — hidden behind scoring) | Not adopted |
+| Fused `infp` OR+AND numba kernel | 50.0 -> 19.9 ms / chr1 249 Mb (**2.52x**, 8T) | **0.36 s** across 3 Gb genome (infp already 1.94 s) | Not adopted |
+| CUDA `float4` + `__shfl_down_sync` `pydreg_rbf_gemv` | 11.79 -> 11.16 ms / 4,096 × 605k SVs (**1.06x**, RTX 5080) | **1.19 s** (~0.5% of wall time; adds alignment guards for ragged chunks) | Not adopted |
+
+Full pytest suite (including real RTX 5080 CUDA tests): 163 passed, 3 skipped
+(Metal-only).
