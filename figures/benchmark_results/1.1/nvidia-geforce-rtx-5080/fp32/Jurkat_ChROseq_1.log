@@ -1,0 +1,23 @@
+/home/adamyhe/github/pydreg/.venv/lib/python3.12/site-packages/numba/np/ufunc/parallel.py:373: NumbaWarning: The TBB threading layer requires TBB version 2021 update 6 or later i.e., TBB_INTERFACE_VERSION >= 12060. Found TBB_INTERFACE_VERSION = 12050. The TBB threading layer is disabled.
+  warnings.warn(problem)
+2026-12-10 00:21:20,772 INFO loading models...
+2026-12-10 00:21:23,182 INFO loading models done in 2.41s
+2026-12-10 00:21:23,772 INFO using cupy backend (query_chunk=4096)
+2026-12-10 00:21:23,772 INFO scanning informative positions...
+2026-12-10 00:21:26,117 INFO scanning informative positions done in 2.34s
+2026-12-10 00:21:26,117 INFO 4997104 informative positions found
+2026-12-10 00:21:26,117 INFO scoring informative positions...
+2026-12-10 00:23:00,350 INFO scoring informative positions: 14.60s extracting features, 95.33s in scorer.predict (these overlap, so they don't sum to this step's wall time)
+2026-12-10 00:23:00,354 INFO scoring informative positions done in 96.34s
+2026-12-10 00:23:00,392 INFO densifying and merging into broad peaks...
+2026-12-10 00:23:00,527 INFO informative score distribution: min=-0.1934 q01=-0.0371 median=0.0017 q99=0.9527 max=1.5837; negative=2231686 zero=0 noise=4463372 sigma=0.011014
+2026-12-10 00:23:08,561 INFO scoring gap-filled positions: 7.43s extracting features, 2.50s in scorer.predict (these overlap, so they don't sum to this step's wall time)
+2026-12-10 00:24:07,108 INFO scoring 10bp-densified broad-peak positions: 11.85s extracting features, 57.78s in scorer.predict (these overlap, so they don't sum to this step's wall time)
+2026-12-10 00:24:08,530 INFO densifying and merging into broad peaks done in 69.36s
+2026-12-10 00:24:08,530 INFO min_score=0.0761, 7701391 dense positions, 47875 broad peaks
+2026-12-10 00:24:08,572 INFO calling peaks...
+2026-12-10 00:24:08,693 INFO calling 43704 broad peaks in 448 blocks of up to 100 with 16 peak-calling process(es) (pmv_laplace_cdf_maxpts=25000, pmv_laplace_cdf_eps=0.001, pmv_laplace_tail_tol=1e-06, seed=0)
+2026-12-10 00:25:20,338 INFO peak-calling profile: 1149.06s block CPU time, 1104.59s in 82734 pmv_laplace call(s) / 5246220 CDF eval(s), 33.78s non-pmv find_rf_peaks, 10.69s other block overhead
+2026-12-10 00:25:20,359 INFO calling peaks done in 73.11s
+2026-12-10 00:25:20,360 INFO 85443 raw candidate peaks, 48172 significant
+2026-12-10 00:25:23,761 INFO writing outputs done in 3.40s

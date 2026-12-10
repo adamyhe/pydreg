@@ -1,24 +1,27 @@
-# 1.0 re-benchmark plan
+# 1.1 re-benchmark plan
 
-Written for whoever runs the 1.0 benchmarks, including Claude Code agents
+Written for whoever runs the 1.1 benchmarks, including Claude Code agents
 on cluster nodes. Read this file top to bottom before starting. The goal
-is to re-measure current pydreg for (a) the README's Performance section
-and (b) the updated bioRxiv technical note. The published numbers came
-from older code: every release since then changed scoring (fused GPU
-kernels in 0.4.0, the M5 TF32 fix), so they are stale.
+is to re-measure post-1.0.1 pydreg (PR #42: VRAM/host-RSS reduction,
+zero-copy safetensors, `pmv_laplace` exact/unbiased speedups, threaded
+pure-Python BGZF+Tabix/bigWig output, and slimmed dependencies) for
+(a) the README's Performance section and (b) the updated bioRxiv
+technical note.
+
+The previous 1.0 results are archived under `figures/benchmark_results/1.0/`.
 
 ## What to run, where
 
 | # | hardware | script | libraries | modes | status |
 |---|---|---|---|---|---|
-| A | NVIDIA Titan Xp node (the one the published dREG baselines ran on) | `timing_scripts_cuda.sh` | all 12 | fp32 only (compute capability 6.1 has no TF32) | **done** 2026-11-23, see `docs/PERF_LOG.md` (2026-11-24). **Headline figures.** |
-| B | NVIDIA A100 | `timing_scripts_cuda.sh` | Jurkat_ChROseq_1 | fp32 + tf32 | **done**, see below |
-| C | NVIDIA L40S | `timing_scripts_cuda.sh` | Jurkat_ChROseq_1 | fp32 + tf32 | **done**, see below |
-| D | Apple M5 | `timing_scripts_apple.sh` | Jurkat_ChROseq_1 | mlx + mlx-tf32 | **done**, see below |
-| E | NVIDIA RTX 3080 (desktop) | `timing_scripts_cuda.sh` | Jurkat_ChROseq_1 | fp32 + tf32 | **done**, see below |
+| A | NVIDIA Titan Xp node (the one the published dREG baselines ran on) | `timing_scripts_cuda.sh` | all 12 | fp32 only (compute capability 6.1 has no TF32) | **todo** (**Headline figures.**) |
+| B | NVIDIA A100 | `timing_scripts_cuda.sh` | Jurkat_ChROseq_1 | fp32 + tf32 | **todo** |
+| C | NVIDIA L40S | `timing_scripts_cuda.sh` | Jurkat_ChROseq_1 | fp32 + tf32 | **todo** |
+| D | Apple M5 | `timing_scripts_apple.sh` | Jurkat_ChROseq_1 | mlx + mlx-tf32 | **todo** |
+| E | NVIDIA RTX 5080 (desktop) | `timing_scripts_cuda.sh` | Jurkat_ChROseq_1 | fp32 + tf32 | **done** 2026-12-10, see below |
 
 Run A is the only one that has to cover all 12 libraries, because it is the
-only one with a like-for-like dREG baseline. B-D feed a cross-hardware table
+only one with a like-for-like dREG baseline. B-E feed the cross-hardware table
 (walltime, peak RSS, Jaccard vs dREG, TF32 trade-off).
 
 **Don't re-run dREG** unless the Titan Xp node's hardware or software has
@@ -28,18 +31,16 @@ changed since the published dREG runs. The baselines are in the HF dataset
 
 ## Code version
 
-Benchmark the code that will ship as 1.0: `main`, once PR #35 (these
-scripts) is merged, or the `cuda-benchmark-scripts` branch until then. Its
-`src/` is identical to `main`'s (`a8eae1f`, which includes the input check
-and the `raw.peak.bed.gz` fix). Don't modify anything under `src/` on a
-benchmark checkout. `env.txt` records the commit and flags uncommitted
-`src/` changes, and a run made with them is not usable.
+Benchmark `main` at or after `019ef1c` (PR #42 merged; `src/` unchanged from
+`019ef1c`). Don't modify anything under `src/` on a benchmark checkout.
+`env.txt` records the commit and flags uncommitted `src/` changes, and a run
+made with them is not usable.
 
 ## Setup on a node
 
 ```bash
 git clone https://github.com/adamyhe/pydreg && cd pydreg
-git checkout main            # or cuda-benchmark-scripts, see above
+git checkout main
 uv sync --extra gpu          # CUDA nodes; on the Mac: uv sync --extra mlx
 DATA_DIR=/path/to/fast/storage bash figures/timing_scripts_download.sh   # skip if the 12 bigWigs are already there
 ```
@@ -78,23 +79,26 @@ record a contaminated run. On a cluster:
   `CUDA_VISIBLE_DEVICES`) unless `GPU_ID` is set. Don't set `GPU_ID` under
   SLURM.
 - A desktop card that drives a display idles at a few % utilization and
-  ~1 GB of memory. The 3080 needed `IDLE_UTIL=15`. Raise the thresholds
-  only as far as the measured idle baseline, never to get past a real job.
+  ~1-2.5 GB of memory. The RTX 5080 needed `IDLE_UTIL=15 IDLE_MEM_MIB=3072`.
+  Raise the thresholds only as far as the measured idle baseline, never to
+  get past a real job.
 
-**Sizing a SLURM job.** Published pydreg times on the Titan Xp range from
-13 min (K562_groseq) to 43 min (G1), 4.2 h for all 12, with a peak RSS
-of 10 GiB (G1). Current code should be somewhat faster. Request 16 CPUs, 1
-GPU, 32 GB of memory, and about 6 h for run A or 1 h for B/C. If a job
-times out, resubmit the same command: completed libraries are skipped
-(`.done` markers), and the one that was interrupted reruns from scratch.
+**Sizing a SLURM job.** Published 1.0 pydreg times on the Titan Xp ranged from
+11.5 min (`K562_groseq`) to 40.8 min (`G1`), ~3.6 h for all 12, with a peak
+RSS of 9.8 GiB (`G1`) and 5.3-7.7 GiB on the remaining 11 libraries. 1.1 should
+be ~15-20% faster on Titan Xp and ~2-2.5 GiB lower in peak RSS (~3.3-7.5 GiB).
+Request 16 CPUs, 1 GPU, 32 GB of memory, and about 5 h for run A or 1 h for
+B/C. If a job times out, resubmit the same command: completed libraries are
+skipped (`.done` markers), and the one that was interrupted reruns from
+scratch.
 
 ```bash
 #!/bin/bash
-#SBATCH --job-name=pydreg-bench
+#SBATCH --job-name=pydreg-bench-1.1
 #SBATCH --gpus=1
 #SBATCH --cpus-per-task=16
 #SBATCH --mem=32G
-#SBATCH --time=06:00:00
+#SBATCH --time=05:00:00
 #SBATCH --exclusive          # drop it, and set MAX_LOAD=off, if the partition doesn't allow it
 cd /path/to/pydreg
 DATA_DIR=/path/to/data bash figures/timing_scripts_cuda.sh
@@ -119,18 +123,18 @@ inflated every stage ~1.9x (`docs/PERF_LOG.md`, 2026-11-21).
 cd figures && uv run python3 compare_cuda_runs.py    # needs bedtools on PATH
 ```
 
-For fp32, expect:
+Because `adamyhe/pydreg-supporting-data` holds the 1.0.0 Titan Xp run (which
+already used the fused CUDA kernel), **all three fp32 checks (`scores`,
+`positions`, `peaks`) should now pass** against the published reference:
 
-- Jaccard vs dREG at least the published run's minus 0.001, and probably
-  higher. On the 3080: 0.999793 vs 0.999363 published.
-- A max score difference vs the published run under 1e-3.
-- **The "positions" check may fail slightly, and that's expected.** The
-  published run predates 0.4.0's fused kernel, whose score shifts change
-  which gap-filled/densified positions are added near the score
-  thresholds. On the 3080, 1.60e-4 of positions were in only one run,
-  against a 1e-4 tolerance, while Jaccard improved. Report it. Don't
-  loosen the tolerance or rerun to make it pass. Anything worse than a
-  few 1e-4, or a Jaccard drop, is a real problem: stop and report it.
+- Jaccard vs dREG within 0.001 of the published 1.0.0 run (expect essentially
+  identical, e.g. `0.999793` on `Jurkat_ChROseq_1`).
+- Max score diff vs published 1.0.0 under `1e-3` (expect `< 1e-4`: `sq_sv`
+  is now cast from float64 `np.einsum` instead of GPU float32 `cp.sum`, and
+  Blackwell CC 12.0 uses a different cuBLAS SGEMM reduction order, shifting
+  scores by at most ~`4e-5` on RTX 5080).
+- `only-frac` under `1e-4` (measured `1.53e-5` on RTX 5080). Any failure on
+  fp32 is unexpected: stop and investigate.
 
 For tf32, there is no pass/fail. Expect Jaccard vs dREG around 0.996 and
 1.2-1.5x faster end to end.
@@ -142,9 +146,9 @@ For tf32, there is no pass/fail. Expect Jaccard vs dREG around 0.996 and
    maintainer uploads them. **Don't upload to Hugging Face, push to
    `main`, tag or publish anything.**
 2. Copy only the small text artifacts into the repo, mirroring run E:
-   `figures/benchmark_results/1.0/<gpu-label>/<mode>/{env.txt,<lib>.time.log,<lib>.log}`
+   `figures/benchmark_results/1.1/<gpu-label>/<mode>/{env.txt,<lib>.time.log,<lib>.log}`
    plus `<gpu-label>/summary.csv` from `compare_cuda_runs.py --gpus <gpu-label>`.
-   Commit them on a branch named `bench-1.0-<gpu-label>`, push that
+   Commit them on a branch named `bench-1.1-<gpu-label>`, push that
    branch, and stop there.
 3. Report: GPU and node (from `env.txt`), whether the node was exclusive,
    the per-library table and the medians `compare_cuda_runs.py` prints,
@@ -154,112 +158,47 @@ For tf32, there is no pass/fail. Expect Jaccard vs dREG around 0.996 and
 
 ## After all runs are in (maintainer)
 
-- **Done.** Upload run A's outputs to the HF dataset's `pydreg/` folder (HF
-  commit `eb40bcd`), or copy them to `figures/benchmark_data/pydreg/` for a
-  local preview, and rerun `plot_walltime.py`, `plot_memory.py`,
-  `plot_peak_agreement.py` and `plot_score_exactness.py`. A rerun on
-  2026-11-24 reproduced the committed SVGs byte for byte. Any file in
-  `figures/benchmark_data/` overrides HF, so clear out stale ones first.
-- **Done**, except the technical note, which lives outside this repo. Update
-  the README's Performance numbers from run A's medians, add the
-  cross-hardware table from B-E, append a `docs/PERF_LOG.md` entry
-  (2026-11-24 (cont.)), and update the technical note.
-- Then cut 1.0.0: version bump, `Development Status :: 5 - Production/Stable`,
-  CHANGELOG, `CITATION.cff`.
+- Upload run A's outputs to the HF dataset's `pydreg/` folder, or copy them
+  to `figures/benchmark_data/pydreg/` for a local preview, and rerun
+  `plot_walltime.py`, `plot_memory.py` (bounds widened to `2-40 GiB` for 1.1's
+  sub-4 GiB runs), `plot_peak_agreement.py`, and `plot_score_exactness.py`.
+  Any file in `figures/benchmark_data/` overrides HF, so clear out stale ones
+  first.
+- Optionally re-run `figures/gpu_profiling/profile_gpu_all.sh` on the Titan Xp
+  node if refreshing the GPU time-breakdown panels (the SVR kernel itself is
+  unchanged, though VRAM and non-GPU stage times shrank).
+- Update `README.md`'s Performance numbers from run A's medians, update the
+  cross-hardware table in `docs/OPTIMIZATION.md` from B-E, append a
+  `docs/PERF_LOG.md` entry, and update the external technical note.
+- Then cut 1.1.0: version bump, `CHANGELOG.md`, `CITATION.cff`.
 
-## Run E: RTX 3080 (done 2026-11-23)
+## Run E: RTX 5080 (done 2026-12-10)
 
-Ryzen 7 9800X3D (16 threads), WSL2, driver 621.14, cupy 14.1.1,
-Jurkat_ChROseq_1 on local NVMe, `--cores 16 --seed 0`, `IDLE_UTIL=15`. The
-code is `src/`-identical to `a8eae1f`: `env.txt` names `a80c1ca`, a local
-merge that was never pushed. Artifacts are in
-`figures/benchmark_results/1.0/nvidia-geforce-rtx-3080/`.
-
-| | fp32 | tf32 |
-|---|---|---|
-| wall time | 380.7 s | 302.5 s (1.26x) |
-| scoring informative positions | 157.5 s | 115.8 s |
-| densify + merge (incl. gap-fill/densified scoring) | 137.3 s | 98.9 s |
-| peak calling | 83.6 s | 83.5 s |
-| peak RSS | 6.18 GiB | 6.18 GiB |
-| Jaccard vs dREG | 0.999793 | 0.996183 |
-| max score diff vs published | 5.0e-4 | 2.35e-3 |
-| positions in only one run | 1.60e-4 (check fails, expected, see above) | 1.16e-3 |
-
-## Run D: Apple M5 (done 2026-11-24)
-
-pydreg 1.0.0 on Mac17,4 (Apple M5, 10-core CPU, 16 GiB), macOS 27.2.1, on
-AC power, mlx 0.32.0, Jurkat_ChROseq_1 on the internal SSD, `--cores 10
---seed 0` (all physical cores; the CUDA runs used 16). Provenance: the
-runs used `3e2f384` (`env.txt` records it as 0.4.0), whose `src/` is
-identical to `a8eae1f`. The two backends ran as separate invocations, mlx
-first, with a 5 min cooldown in between, under `caffeinate -ims`. `pmset
--g log` shows no sleep during the window. `timing_scripts_apple.sh`
-doesn't write `env.txt`, so those were written by hand. Artifacts are in
-`figures/benchmark_results/1.0/apple-m5/`.
-
-| | mlx | mlx-tf32 |
-|---|---|---|
-| wall time | 1634.0 s | 1088.6 s (1.50x) |
-| scoring informative positions | 863.5 s | 531.3 s (1.63x) |
-| densify + merge (incl. gap-fill/densified scoring) | 622.5 s | 403.7 s |
-| peak calling | 128.2 s | 135.0 s |
-| peak RSS | 4.93 GiB | 6.00 GiB |
-| Jaccard vs dREG | 0.999513 | 0.994692 |
-| max score diff vs published | 2.25e-4 | 3.75e-3 |
-| positions in only one run | 6.84e-5 (passes) | 1.54e-3 |
-
-Checked against the 1.0.0 TITAN Xp run (run A). mlx's Jaccard vs dREG
-(0.999513) is a little below cupy's (0.999793), within tolerance: the two
-kernels' float32 scores differ at the 1e-4 level.
-
-TF32 costs more agreement on the M5 than on the NVIDIA cards (0.994692
-vs 0.996183 Jaccard). It buys 1.50x end to end, about the same as on the
-A100 (1.51x) and more than on the L40S and 3080 (1.21x, 1.26x).
-
-## Run B: A100-SXM4-80GB (done 2026-11-23)
-
-Sherlock node `sh03-16n09`, AMD EPYC 7763 (16 threads), driver
-550.163.01, cupy 14.1.1, Jurkat_ChROseq_1, `--cores 16 --seed 0`. The
-runs used `3e2f384`, whose `src/` is identical to `a8eae1f`. The artifacts
-don't record whether the node was exclusive. Artifacts are in
-`figures/benchmark_results/1.0/nvidia-a100-sxm4-80gb/`.
+Ryzen 7 9800X3D (16 threads), WSL2, driver 621.47, cupy 14.1.1,
+`pydreg 1.0.1 @ 019ef1c`, `Jurkat_ChROseq_1` on local NVMe, `--cores 16 --seed 0`,
+`IDLE_UTIL=15 IDLE_MEM_MIB=3072`. Artifacts are in
+`figures/benchmark_results/1.1/nvidia-geforce-rtx-5080/`.
 
 | | fp32 | tf32 |
 |---|---|---|
-| wall time | 442.6 s | 292.9 s (1.51x) |
-| scoring informative positions | 136.0 s | 44.0 s |
-| densify + merge (incl. gap-fill/densified scoring) | 132.0 s | 73.8 s |
-| peak calling | 142.1 s | 143.6 s |
-| peak RSS | 6.01 GiB | 6.00 GiB |
-| Jaccard vs dREG | 0.999793 | 0.996183 |
-| max score diff vs published | 5.0e-4 | 2.35e-3 |
-| positions in only one run | 1.60e-4 (check fails, expected, see above) | 1.16e-3 |
+| wall time | 244.45 s (4.07 min) | 190.50 s (3.18 min, 1.28x) |
+| scoring informative positions | 96.34 s | 66.11 s (1.46x) |
+| densify + merge (incl. gap-fill/densified scoring) | 69.36 s | 55.52 s |
+| peak calling | 73.11 s | 63.71 s |
+| writing outputs | 3.40 s | 3.56 s |
+| peak RSS | 4.01 GiB | 3.85 GiB |
+| Jaccard vs dREG | 0.999793 | 0.996170 |
+| max score diff vs published 1.0.0 Titan Xp | 3.97e-5 (passes) | 2.29e-3 |
+| positions in only one run | 1.53e-5 (passes) | 1.15e-3 |
 
-The fp32 output is identical to the 3080's and the TITAN Xp's on every
-check. Peak calling, which runs on the CPU, is the slowest of the four
-NVIDIA machines (142 s vs 100 s on the L40S and 84 s on the 3080), so the
-A100's fp32 wall time trails both cards. TF32 gives the A100 its biggest
-scoring speedup (3.1x on informative positions).
+All fp32 equivalence checks pass against the published 1.0.0 Titan Xp run,
+matching dREG at the identical `0.999793` Jaccard (and `0.999874` vs published
+1.0.0 pydreg). The ~`4e-6` median / `3.97e-5` max fp32 score difference vs
+1.0.0 Pascal/Ampere/Ada GPUs comes from Blackwell (SM 120) cuBLAS SGEMM
+accumulation order (the same ~`2e-5` distance from the float64 NumPy reference
+as RTX 3080), slightly improved by PR #42's float64-derived `sq_sv`.
 
-## Run C: L40S (done 2026-11-23)
+---
 
-Sherlock node `sh04-06n10`, Intel Xeon Gold 6426Y (16 threads), driver
-550.163.01, cupy 14.1.1, Jurkat_ChROseq_1, `--cores 16 --seed 0`. The
-runs used `3e2f384`, whose `src/` is identical to `a8eae1f`. The artifacts
-don't record whether the node was exclusive. Artifacts are in
-`figures/benchmark_results/1.0/nvidia-l40s/`.
-
-| | fp32 | tf32 |
-|---|---|---|
-| wall time | 318.5 s | 262.8 s (1.21x) |
-| scoring informative positions | 88.5 s | 53.8 s |
-| densify + merge (incl. gap-fill/densified scoring) | 97.5 s | 74.4 s |
-| peak calling | 100.2 s | 102.5 s |
-| peak RSS | 6.00 GiB | 6.00 GiB |
-| Jaccard vs dREG | 0.999793 | 0.996183 |
-| max score diff vs published | 5.0e-4 | 2.35e-3 |
-| positions in only one run | 1.60e-4 (check fails, expected, see above) | 1.16e-3 |
-
-The fp32 output is identical to the other NVIDIA runs on every check.
-It's the fastest machine benchmarked, in both modes.
+*For archived 1.0 per-node notes (RTX 3080, Apple M5, A100, L40S), see git
+history or `figures/benchmark_results/1.0/`.*
