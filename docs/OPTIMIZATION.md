@@ -338,18 +338,20 @@ on the machine.
   and `pipeline.run()` frees GPU memory pools before CPU peak calling
   forks worker processes.
 - **Writing output files** runs both `.bed.gz` and `.bw` writes
-  concurrently in threads (both `pysam.tabix_index` and
-  `figwig.BigWigWriter` release the GIL), avoiding pickling the
-  multi-million-row score table across processes. A large debugging-only
-  output (a BED copy of the per-position scores) was dropped.
+  concurrently in threads (both pure-Python `zlib` BGZF compression and
+  `figwig.BigWigWriter` release the GIL), streaming BED outputs directly to
+  BGZF + `.tbi` without uncompressed temp files or `pysam`, and avoiding
+  pickling the multi-million-row score table across processes. A large
+  debugging-only output (a BED copy of the per-position scores) was dropped.
 - **Lighter default install & fast CLI startup:** `statsmodels` (replaced
-  by SciPy's `false_discovery_control` + pure NumPy) and `safetensors` are
-  no longer runtime dependencies, `scikit-learn` is an optional extra
-  (`pydreg[sklearn]`), `zstandard` is skipped on Python 3.14+ in favor of
-  stdlib `compression.zstd`, `pydreg[gpu]` pulls only the CUDA toolkit
-  components pydreg actually loads (`cublas`, `cudart`, `nvrtc` — ~1.54 GB
-  smaller than `cupy-cuda12x[ctk]`), and `pydreg --help` avoids importing
-  SciPy/Numba/pandas (~66 ms vs ~1.1 s).
+  by SciPy's `false_discovery_control` + pure NumPy), `safetensors`, and
+  `pysam` (76 MB htslib wheel, replaced by a pure-Python `zlib` BGZF +
+  Tabix writer) are no longer runtime dependencies, `scikit-learn` is an
+  optional extra (`pydreg[sklearn]`), `zstandard` is skipped on Python
+  3.14+ in favor of stdlib `compression.zstd`, `pydreg[gpu]` pulls only the
+  CUDA toolkit components pydreg actually loads (`cublas`, `cudart`,
+  `nvrtc` — ~1.54 GB smaller than `cupy-cuda12x[ctk]`), and `pydreg --help`
+  avoids importing SciPy/Numba/pandas (~66 ms vs ~1.1 s).
 
 For remaining optional/trade-off ideas, see [`ROADMAP.md`](ROADMAP.md).
 

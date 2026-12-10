@@ -23,7 +23,6 @@ dependencies = [
   # Python 3.10 support.
   "scipy>=1.16",
   "figwig>=0.1",
-  "pysam>=0.22",
   "huggingface-hub>=0.24",
   # Python 3.14+ provides compression.zstd in the standard library (PEP 784);
   # zstandard is only needed on Python 3.11-3.13.
@@ -101,6 +100,7 @@ sklearn = [
 
 [dependency-groups]
 dev = [
+    "pysam>=0.22",
     "pytest>=8.0",
     "pytest-cov>=7.1.0",
     "safetensors>=0.4",

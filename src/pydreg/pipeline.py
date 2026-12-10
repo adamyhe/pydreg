@@ -427,7 +427,7 @@ def _write_outputs(out_prefix, bw_plus, dense_infp, raw_peak, peak_bed, cores=1)
     with every other, including the `.bed.gz`/`.bw` pairs that share
     score_bed/prob_bed as a read-only source.
 
-    Dispatched via ThreadPoolExecutor: both pysam.tabix_index and
+    Dispatched via ThreadPoolExecutor: both zlib BGZF compression and
     figwig.BigWigWriter release the GIL, so running all writes in threads
     avoids pickling the multi-million-row `infp_out` DataFrame across a
     ProcessPoolExecutor pipe and avoids forking from a multi-threaded

@@ -12,6 +12,8 @@ import numba
 import numpy as np
 from figwig import BigWigWriter
 
+from ._tabix import write_bgzf_bed_and_tabix
+
 logger = logging.getLogger(__name__)
 
 _N_JOBS = 1
@@ -258,9 +260,10 @@ def restrict_to_chrom_bounds(df, sizes, clip=False, label="intervals"):
 
 def write_bed_gz(df, path, columns=None):
     """Sorts `df` by (chrom, start) and writes it as a bgzipped, tabix-indexed
-    BED file at `path` (which should end in .bed.gz). `columns` selects and
-    orders the columns to write (defaults to all of df's columns); the first
-    three must be chrom, start, end. Returns the .bed.gz path."""
+    BED file at `path` (which should end in .bed.gz), along with `path + '.tbi'`.
+    `columns` selects and orders the columns to write (defaults to all of df's
+    columns); the first three must be chrom, start, end. Returns the .bed.gz
+    path."""
     if columns is not None:
         df = df[columns]
     chrom_col, start_col, end_col = df.columns[0], df.columns[1], df.columns[2]
@@ -271,15 +274,11 @@ def write_bed_gz(df, path, columns=None):
     # below -- enforce int here, once, for every writer.
     df[start_col] = df[start_col].astype(int)
     df[end_col] = df[end_col].astype(int)
-    df = df.sort_values([chrom_col, start_col], kind="stable")
+    if not _is_sorted_bed(df, chrom_col, start_col):
+        df = df.sort_values([chrom_col, start_col], kind="stable")
 
     assert path.endswith(".bed.gz")
-    plain_path = path[: -len(".gz")]
-    df.to_csv(plain_path, sep="\t", header=False, index=False)
-
-    import pysam
-
-    return pysam.tabix_index(plain_path, preset="bed", force=True)
+    return write_bgzf_bed_and_tabix(df, path)
 
 
 def _is_sorted_bed(df, chrom_col, start_col):

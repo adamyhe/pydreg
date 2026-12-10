@@ -5790,3 +5790,22 @@ Full pytest suite (including real RTX 5080 CUDA tests): 161 passed, 3 skipped
 
 Full pytest suite (including real RTX 5080 CUDA tests): 163 passed, 3 skipped
 (Metal-only).
+
+## 2026-12-09 (cont.) — Replaced `pysam` with pure-Python BGZF + Tabix writer (`_tabix.py`)
+
+Removed `pysam` (76.3 MB htslib C wheel, no Windows wheels) from core runtime
+dependencies by implementing a spec-exact stdlib-only (`zlib`, `struct`) BGZF
++ Tabix `.tbi` writer in `src/pydreg/_tabix.py` (`TBX_UCSC = 0x10000`, 5-level
+UCSC binning, 16 kb linear index, metadata pseudo-bin 37450, streaming directly
+to `.bed.gz` + `.bed.gz.tbi` without writing an uncompressed `.bed` temp file).
+
+- `pysam>=0.22` stays in `[dependency-groups] dev` so `tests/test_tabix.py` and
+  `tests/test_io.py` continue cross-validating every `.bed.gz` + `.tbi` against
+  real `htslib` (`pysam.TabixFile` and `pysam.tabix_index`), including 200
+  random range queries across a 15,000-row multi-BGZF-block multi-chromosome
+  BED (exact byte-for-byte decompressed content and identical `fetch()` results).
+- Measured on an 85,000-row peak BED (`Jurkat_ChROseq_1` scale): 778 ms vs
+  527 ms for `df.to_csv` + `pysam.tabix_index` (+0.25 s, completely hidden in
+  parallel behind the ~4.4 s `infp.bw` bigWig write in `_write_outputs`).
+- Full pytest suite (including real RTX 5080 CUDA tests): 168 passed, 3 skipped
+  (Metal-only).

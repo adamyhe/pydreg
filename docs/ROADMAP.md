@@ -67,9 +67,9 @@ only loads `cublas` (`libcublas`/`libcublasLt`) and `nvrtc`
   Benchmark smaller `chunk` defaults (e.g. 2048–4096 vs 20,000) to keep the
   reusable `cross` buffer L3-cache-resident between BLAS GEMM and
   `_rbf_accumulate` on CPU-only runs.
-- **Optional `pysam` removal (~76 MB, htslib C wheel, no Windows wheels)**:
-  `pysam` is only used for `pysam.tabix_index` on the 4 small output BED files
-  ([io.py](file:///home/adamyhe/github/pydreg/src/pydreg/io.py#L269)). A ~150-line
-  pure-Python `zlib` BGZF + `.tbi` writer would drop the heaviest remaining
-  non-numeric C dependency and eliminate writing/re-reading uncompressed temp
-  `.bed` files, at the cost of owning and testing the tabix binary format.
+- **Pure-Python BGZF + Tabix writer (`pysam` removed from runtime deps)** — *shipped on `drop-pysam`*:
+  Replaced `pysam.tabix_index` (~76 MB htslib wheel, no Windows wheels) with
+  `src/pydreg/_tabix.py` (`zlib` + `struct` only), streaming directly to
+  `.bed.gz` + `.bed.gz.tbi` without uncompressed temp files. `pysam` remains in
+  `[dependency-groups] dev` so `tests/test_tabix.py` and `tests/test_io.py`
+  continuously cross-validate against real `htslib` (`pysam.TabixFile`).
