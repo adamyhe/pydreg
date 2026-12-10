@@ -3,10 +3,35 @@ import struct
 
 import numpy as np
 import pytest
-import zstandard
 from safetensors.numpy import save_file
 
 from pydreg._safetensors_io import _LoadedSafetensors, open_safetensors
+
+try:
+    from compression import zstd as _stdlib_zstd
+except ImportError:
+    _stdlib_zstd = None
+
+
+def _compress_zst(raw):
+    if _stdlib_zstd is not None:
+        return _stdlib_zstd.compress(raw)
+    import zstandard
+
+    return zstandard.ZstdCompressor().compress(raw)
+
+
+def _compress_zst_streaming(src_path, dst_path):
+    if _stdlib_zstd is not None:
+        with open(src_path, "rb") as src, _stdlib_zstd.open(dst_path, "wb") as dst:
+            dst.write(src.read())
+        return
+    import zstandard
+
+    cctx = zstandard.ZstdCompressor()
+    with open(src_path, "rb") as src, open(dst_path, "wb") as dst:
+        with cctx.stream_writer(dst) as writer:
+            writer.write(src.read())
 
 
 def _write_synthetic(path, compress):
@@ -22,7 +47,7 @@ def _write_synthetic(path, compress):
             raw = f.read()
         compressed_path = path + ".zst"
         with open(compressed_path, "wb") as f:
-            f.write(zstandard.ZstdCompressor().compress(raw))
+            f.write(_compress_zst(raw))
         return compressed_path, tensors, metadata
     return path, tensors, metadata
 
@@ -97,13 +122,11 @@ def test_open_safetensors_zst_handles_streaming_frame_without_content_size(tmp_p
     expected = {"w": np.arange(20, dtype=np.float64).reshape(4, 5)}
     save_file(expected, plain, metadata={"a": "1"})
 
-    # Streaming compression omits the content size from the zstd frame header,
-    # exercising the unknown-size fallback path in _decompress_zst_into_bytearray.
+    # Streaming compression omits the content size from the zstd frame header
+    # (on python-zstandard), exercising the unknown-size fallback path in
+    # _decompress_zst_into_bytearray.
     zst_path = plain + ".zst"
-    cctx = zstandard.ZstdCompressor()
-    with open(plain, "rb") as src, open(zst_path, "wb") as dst:
-        with cctx.stream_writer(dst) as writer:
-            writer.write(src.read())
+    _compress_zst_streaming(plain, zst_path)
 
     with open_safetensors(zst_path) as f:
         assert f.metadata() == {"a": "1"}
