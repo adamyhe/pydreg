@@ -15,8 +15,8 @@ The previous 1.0 results are archived under `figures/benchmark_results/1.0/`.
 | # | hardware | script | libraries | modes | status |
 |---|---|---|---|---|---|
 | A | NVIDIA Titan Xp node (the one the published dREG baselines ran on) | `timing_scripts_cuda.sh` | all 12 | fp32 only (compute capability 6.1 has no TF32) | **done** 2026-12-10, see below (**Headline figures.**) |
-| B | NVIDIA A100 | `timing_scripts_cuda.sh` | Jurkat_ChROseq_1 | fp32 + tf32 | **todo** |
-| C | NVIDIA L40S | `timing_scripts_cuda.sh` | Jurkat_ChROseq_1 | fp32 + tf32 | **todo** |
+| B | NVIDIA A100 | `timing_scripts_cuda.sh` | Jurkat_ChROseq_1 | fp32 + tf32 | **done** 2026-12-10, see below |
+| C | NVIDIA L40S | `timing_scripts_cuda.sh` | Jurkat_ChROseq_1 | fp32 + tf32 | **done** 2026-12-10, see below |
 | D | Apple M5 | `timing_scripts_apple.sh` | Jurkat_ChROseq_1 | mlx + mlx-tf32 | **todo** |
 | E | NVIDIA RTX 5080 (desktop) | `timing_scripts_cuda.sh` | Jurkat_ChROseq_1 | fp32 + tf32 | **done** 2026-12-10, see below |
 
@@ -239,6 +239,34 @@ and 941x per H2D memcpy. Profile from local disk: captures run from the Lustre
 repo `.venv` sometimes took 2-13 min to start and showed an 8-23 s idle lead-in
 before the first kernel. G3 and G6 were re-captured from a `/workdir` clone
 with local HF/numba/CuPy caches (3 s startup, no lead-in).
+
+## Runs B and C: A100 and L40S on Sherlock (done 2026-12-10)
+
+Sherlock (A100: `sh03-16n09`, AMD EPYC 7763; L40S: `sh04-03n09`, Xeon Gold
+6426Y), driver 550.163.01, cupy 14.1.1, `pydreg 1.0.1 @ 7521888`,
+`Jurkat_ChROseq_1`, `--cores 16 --seed 0`. Both were shared nodes run with
+`MAX_LOAD=off`, so the CPU stages may be slightly slowed by neighbouring jobs.
+These runs predate the threading-layer reporting rule, so neither recorded
+numba's threading layer. Nothing in the timings suggests `workqueue`: the
+stages it would serialize got faster than in 1.0. Artifacts are in
+`figures/benchmark_results/1.1/{nvidia-a100-sxm4-80gb,nvidia-l40s}/`.
+
+| | A100 fp32 | A100 tf32 | L40S fp32 | L40S tf32 |
+|---|---|---|---|---|
+| wall time | 353.3 s | 191.0 s (1.85x) | 244.9 s | 177.2 s (1.38x) |
+| scoring informative positions | 137.4 s | 42.9 s (3.2x) | 90.9 s | 54.2 s (1.7x) |
+| peak calling | 90.6 s | 88.9 s | 63.7 s | 61.5 s |
+| peak RSS | 3.76 GiB | 3.68 GiB | 3.73 GiB | 3.66 GiB |
+| Jaccard vs dREG | 0.999793 | 0.996177 | 0.999793 | 0.996177 |
+| max score diff vs published 1.0.0 | 2.75e-5 (passes) | 2.30e-3 | 2.75e-5 (passes) | 2.30e-3 |
+| positions in only one run | 1.69e-5 (passes) | 1.14e-3 | 1.69e-5 (passes) | 1.14e-3 |
+
+All fp32 checks pass. The fp32 score differences match run A's Titan Xp exactly
+(Pascal, Ampere and Ada agree bit for bit, as in 1.0; only Blackwell differs).
+Compared with 1.0 on the same cards, fp32 wall time is 20% lower on A100
+(442.6 -> 353.3 s) and 23% lower on L40S (318.5 -> 244.9 s). Nearly all of the
+gain is peak calling (about 36% faster); scoring is unchanged. Peak RSS drops
+from about 6.0 to 3.7-3.8 GiB.
 
 ## Run E: RTX 5080 (done 2026-12-10)
 
