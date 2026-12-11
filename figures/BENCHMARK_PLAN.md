@@ -150,10 +150,10 @@ cd figures && uv run python3 compare_cuda_runs.py    # needs bedtools on PATH
 ```
 
 The published reference in `adamyhe/pydreg-supporting-data` is run A (pydreg
-1.0.1, `src/` at `019ef1c`, Titan Xp, 2026-12-10). It replaced the
-2026-11-23 1.0.0 run via dataset PR #2. Until that PR is merged, the
-dataset's `main` still holds the 1.0.0 run, and the checks compare against
-that. Run A matches 1.0.0 to within `2.8e-5`, so either reference gives the
+1.0.1, `src/` at `019ef1c`, Titan Xp, 2026-12-10), which replaced the
+2026-11-23 1.0.0 run via dataset PR #2. Runs A-C and E were checked before
+PR #2 merged (against 1.0.0); run D was checked after (against 1.1 run A).
+Run A matches 1.0.0 to within `2.8e-5`, so either reference gives the
 same verdict. **All three fp32 checks (`scores`, `positions`, `peaks`)
 should pass**:
 
@@ -288,17 +288,18 @@ still sped up from 3.15 s to 1.32 s vs 1.0). Artifacts are in
 | writing outputs | 4.68 s | 4.70 s |
 | peak RSS | 3.63 GiB | 3.65 GiB |
 | Jaccard vs dREG | 0.999598 | 0.994760 |
-| max score diff vs published 1.0.0 | 2.50e-4 (passes) | 3.65e-3 |
+| max score diff vs published 1.1 run A | 2.50e-4 (passes) | 3.65e-3 |
 | positions in only one run | 7.00e-5 (passes) | 1.52e-3 |
 
-All fp32 checks pass against the published 1.0.0 Titan Xp run (Jaccard vs
+All fp32 checks pass against the published 1.1 run A Titan Xp run (Jaccard vs
 published pydreg `0.999735` for `mlx`, `0.994706` for `mlx-tf32`). Compared
 with 1.0 on the same Mac, peak calling dropped 30-33% (128.2 -> 89.2 s on
 `mlx`, 135.0 -> 90.3 s on `mlx-tf32`), output writing dropped 2.75x (12.8 ->
-4.7 s), scanning dropped 2.4-2.8x (3.15 -> 1.32 s), and peak RSS dropped from
-4.93 / 6.00 GiB to 3.63 / 3.65 GiB. GPU scoring ran 1.6-3.4% slower on this
-daytime run than in the 1:05 AM 1.0 run, leaving `mlx` wall time slightly
-faster (1634.0 -> 1619.2 s) and `mlx-tf32` 42 s faster (1088.6 -> 1046.6 s).
+4.7 s), scanning dropped 2.4-2.8x (3.15 -> 1.32 s on `mlx`, 3.05 -> 1.08 s on
+`mlx-tf32`), and peak RSS dropped from 4.93 / 6.00 GiB to 3.63 / 3.65 GiB.
+Total GPU scoring (`scorer.predict`) ran 2.6-3.0% slower on this daytime run
+than in the 1:05 AM 1.0 run, leaving `mlx` wall time slightly faster (1634.0
+-> 1619.2 s) and `mlx-tf32` 42 s faster (1088.6 -> 1046.6 s).
 
 ## Run E: RTX 5080 (done 2026-12-10)
 

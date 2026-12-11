@@ -176,7 +176,7 @@ RTX 30-series and later, and Apple M5) can run float32 matrix multiplies
 in a faster, lower-precision mode called TF32. Some libraries turn this on
 by default. pydreg turns it off, because it measurably reduces agreement
 with dREG. On one library (Jurkat ChRO-seq replicate 1), peak agreement
-dropped from 0.9998 to 0.996 Jaccard on NVIDIA and from 0.9997 to 0.995 on
+dropped from 0.9998 to 0.996 Jaccard on NVIDIA and from 0.9996 to 0.995 on
 an M5. The same peaks are found, but their edges shift. Results also start
 to differ between GPU models.
 

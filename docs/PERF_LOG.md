@@ -5894,9 +5894,10 @@ only affects `infp._scan_chrom` (which still sped up from 3.15 s to 1.32 s vs
 | max \|dscore\| vs pub | 2.50e-4 | 3.65e-3 | 2.25e-4 | 3.75e-3 |
 | only-in-one frac | 7.00e-5 | 1.52e-3 | 6.84e-5 | 1.54e-3 |
 
-All fp32 equivalence checks pass against the published 1.0.0 Titan Xp run
-(Jaccard vs published pydreg `0.999735` for `mlx`, `0.994706` for `mlx-tf32`).
-PR #42 cut peak calling by 30-33% (CDF evals 7.62M -> 5.21M), output writing
-by 2.75x, infp scanning by 2.4-2.8x, and peak RSS by 1.30-2.35 GiB (to ~3.64
-GiB on both modes). GPU scoring ran 1.6-3.4% slower on this daytime run than
-in the 1:05 AM 1.0 run.
+All fp32 equivalence checks pass against the published 1.1 run A Titan Xp run
+(Jaccard vs published pydreg `0.999735` for `mlx`, `0.994706` for `mlx-tf32`;
+1.0 columns were checked against the 1.0.0 reference). PR #42 cut peak calling
+by 30-33% (CDF evals 7.62M -> 5.21M), output writing by 2.75x, infp scanning by
+2.4-2.8x, and peak RSS by 1.30-2.35 GiB (to ~3.64 GiB on both modes). Total
+GPU scoring (`scorer.predict`) ran 2.6-3.0% slower on this daytime run than in
+the 1:05 AM 1.0 run.
