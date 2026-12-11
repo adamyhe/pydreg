@@ -4,9 +4,12 @@ benchmark results and summarizes timings, per GPU and precision mode.
 
 Reads every $OUT_DIR/cuda/<gpu-label>/<mode>/ run directory (or the ones
 named with --gpus/--modes). Per library, it compares against the published
-results in adamyhe/pydreg-supporting-data, which since 2026-11-24 are
-this script's own 2026-11-23 run: pydreg 1.0.0 (fused cupy kernel), cupy
-backend on an NVIDIA Titan Xp, float32, --cores 16 --seed 0:
+results in adamyhe/pydreg-supporting-data. These are this script's own 1.1
+re-benchmark run A from 2026-12-10: pydreg 1.0.1 (src/ at 019ef1c, fused
+cupy kernel), cupy backend on an NVIDIA Titan Xp, float32, --cores 16
+--seed 0. They replaced the 2026-11-23 pydreg 1.0.0 run on the same card
+(dataset PR #2). The two agree to within 2.8e-5 in score, so the checks
+give the same verdict against either:
 
   - scores: max |local - published| over positions in both *.dREG.infp.bw
     tracks, at most --score-atol (default 1e-3);
@@ -25,8 +28,9 @@ scores that move by even ~5e-4 flip the positions sitting right at the
 cutoff, and the neighbors densified around them. Checked against the old
 pre-0.4.0 reference, the fused kernel's score shift (max 4.4-5.0e-4) put
 1.0-2.1e-4 of positions in only one track on every library, with Jaccard
-against dREG improving on all 12. With the 1.0.0 run as the reference,
-unchanged scoring code should pass at the defaults. If a run fails only on
+against dREG improving on all 12. With a fused-kernel run as the
+reference (1.0.0 or later), unchanged scoring code should pass at the
+defaults. If a run fails only on
 positions, check whether the differing positions score ~0.05 and report
 it (see BENCHMARK_PLAN.md) rather than loosening --position-tol. Jaccard
 against dREG is the check that matters most. The checks
