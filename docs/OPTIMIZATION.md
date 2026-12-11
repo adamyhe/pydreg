@@ -36,7 +36,7 @@ For one library (Jurkat ChRO-seq replicate 1, about 5M informative positions), w
 | NVIDIA Titan Xp | 13.7 min | n/a | 5.8 GiB | 0.99979 |
 | Apple M5, `mlx` | 27.2 min | 18.1 min (1.50x) | 4.9 GiB | 0.99951 (0.99469) |
 
-The NVIDIA runs used 16 CPU cores and the M5 run used its 10. dREG took 72 min on this library on the Titan Xp node. Peak calling runs on the CPU, so the host CPU matters too: the A100's node is slower than the L40S's here. Without `--tf32`, every NVIDIA GPU gives identical output. Full logs are in [`figures/benchmark_results/1.0/`](../figures/benchmark_results/1.0/). On an NVIDIA RTX 5080 (Ryzen 7 9800X3D, 16 threads), the post-1.0.1 optimization passes cut `Jurkat_ChROseq_1` from 4.96 min / 6.27 GiB RSS / ~2.0 GiB VRAM delta down to **4.03–4.09 min / 3.96 GiB RSS / ~1.39–1.55 GiB VRAM delta** at 0.99979 Jaccard vs dREG (see [`PERF_LOG.md`](PERF_LOG.md)).
+The NVIDIA runs above used 16 CPU cores (pydreg 1.0.0) and the M5 run used its 10. dREG took 72 min on this library on the Titan Xp node. Peak calling runs on the CPU, so the host CPU matters too: the A100's node is slower than the L40S's here. Full 1.0 logs are in [`figures/benchmark_results/1.0/`](../figures/benchmark_results/1.0/). With the 1.1 optimizations (`019ef1c`) on an NVIDIA RTX 5080 (Ryzen 7 9800X3D, 16 threads), `Jurkat_ChROseq_1` runs in **4.1 min** (`fp32`) / **3.2 min** (`--tf32`, 1.28x) at **4.0 GiB / 3.85 GiB peak RSS** and **0.99979 (0.99617)** Jaccard vs dREG (logs in [`figures/benchmark_results/1.1/nvidia-geforce-rtx-5080/`](../figures/benchmark_results/1.1/nvidia-geforce-rtx-5080/)).
 
 ## Where the time goes
 
@@ -181,9 +181,12 @@ an M5. The same peaks are found, but their edges shift. Results also start
 to differ between GPU models.
 
 `--tf32` turns it on if you prefer the speed: about 1.5x faster end to end
-on an A100 and an M5, and 1.2x on an L40S. It has no effect on older GPUs,
-which don't have TF32. Without `--tf32`, every NVIDIA GPU tested gives
-identical output.
+on an A100 and an M5, 1.28x on an RTX 5080, and 1.2x on an L40S. It has no
+effect on older GPUs, which don't have TF32. Without `--tf32`, Pascal through
+Ada NVIDIA GPUs (Titan Xp, A100, L40S, RTX 3080) give bitwise-identical
+output; Blackwell (RTX 5080, compute capability 12.0) differs in raw score by
+at most ~4e-5 due to cuBLAS FP32 reduction order while matching the same
+~2e-5 accuracy vs float64 NumPy and identical 0.99979 Jaccard vs dREG.
 
 ### Batch size settings
 
