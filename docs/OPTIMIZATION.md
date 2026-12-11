@@ -16,7 +16,7 @@ p-values) can't be identical run to run, so there the requirement is
 ## Overall result
 
 On an NVIDIA Titan Xp with 16 CPU cores, across 12 real libraries, pydreg
-runs about **5x faster** than dREG and uses about **5.7x less memory** at
+runs about **6.1x faster** than dREG and uses about **9.6x less memory** at
 its peak:
 
 <p>
@@ -30,13 +30,13 @@ For one library (Jurkat ChRO-seq replicate 1, about 5M informative positions), w
 
 | hardware | wall time | with `--tf32` | peak RSS | Jaccard vs dREG (`--tf32`) |
 |---|---|---|---|---|
-| NVIDIA L40S | 5.3 min | 4.4 min (1.21x) | 6.0 GiB | 0.99979 (0.99618) |
-| NVIDIA RTX 3080 | 6.3 min | 5.0 min (1.26x) | 6.2 GiB | 0.99979 (0.99618) |
-| NVIDIA A100 | 7.4 min | 4.9 min (1.51x) | 6.0 GiB | 0.99979 (0.99618) |
-| NVIDIA Titan Xp | 13.7 min | n/a | 5.8 GiB | 0.99979 |
-| Apple M5, `mlx` | 27.2 min | 18.1 min (1.50x) | 4.9 GiB | 0.99951 (0.99469) |
+| NVIDIA L40S | 4.1 min | 3.0 min (1.38x) | 3.7 GiB | 0.99979 (0.99618) |
+| NVIDIA RTX 5080 | 4.1 min | 3.2 min (1.28x) | 4.0 GiB | 0.99979 (0.99617) |
+| NVIDIA A100 | 5.9 min | 3.2 min (1.85x) | 3.8 GiB | 0.99979 (0.99618) |
+| NVIDIA Titan Xp | 11.4 min | n/a | 3.6 GiB | 0.99979 |
+| Apple M5, `mlx` | 27.0 min | 17.4 min (1.55x) | 3.6 GiB | 0.99960 (0.99476) |
 
-The NVIDIA runs above used 16 CPU cores (pydreg 1.0.0) and the M5 run used its 10. dREG took 72 min on this library on the Titan Xp node. Peak calling runs on the CPU, so the host CPU matters too: the A100's node is slower than the L40S's here. Full 1.0 logs are in [`figures/benchmark_results/1.0/`](../figures/benchmark_results/1.0/). With the 1.1 optimizations (`019ef1c`) on an NVIDIA RTX 5080 (Ryzen 7 9800X3D, 16 threads), `Jurkat_ChROseq_1` runs in **4.1 min** (`fp32`) / **3.2 min** (`--tf32`, 1.28x) at **4.0 GiB / 3.85 GiB peak RSS** and **0.99979 (0.99617)** Jaccard vs dREG (logs in [`figures/benchmark_results/1.1/nvidia-geforce-rtx-5080/`](../figures/benchmark_results/1.1/nvidia-geforce-rtx-5080/)).
+The NVIDIA runs above used 16 CPU cores (pydreg 1.1) and the M5 run used its 10. dREG took 72 min on this library on the Titan Xp node. Peak calling runs on the CPU, so the host CPU matters too: the A100's node is slower than the L40S's here (and both ran on shared cluster nodes). Full 1.1 logs are in [`figures/benchmark_results/1.1/`](../figures/benchmark_results/1.1/); archived 1.0 logs (including an NVIDIA RTX 3080) are in [`figures/benchmark_results/1.0/`](../figures/benchmark_results/1.0/).
 
 ## Where the time goes
 
@@ -63,7 +63,7 @@ scores them. Nothing overlaps, so the GPU waits through every preparation
 phase. dREG's GPU is idle for a median **22%** of the scoring step. pydreg
 prepares the next batch while the GPU scores the current one (see
 [Keeping the GPU busy](#keeping-the-gpu-busy)), so its GPU is idle for only
-about **4%**. Average GPU utilization is 65-69% for dREG and 94-96% for
+about **4%**. Average GPU utilization is 65-69% for dREG and 95-96% for
 pydreg.
 
 **Each of dREG's GPU operations does very little.** dREG's GPU library
@@ -82,8 +82,8 @@ for dREG, about 110 for pydreg.
 </p>
 
 Counting only the time the GPU is actually working, dREG takes a median
-**5.5x** longer than pydreg for the same work. Counting the idle time too,
-it's **6.8x**. (pydreg 1.0.0 on a Titan Xp.)
+**5.6x** longer than pydreg for the same work. Counting the idle time too,
+it's **6.9x**. (pydreg 1.1 on a Titan Xp.)
 
 pydreg's per-operation figures depend on its batch-size settings
 (`--query-chunk`, `--cupy-sv-chunk`), so treat them as a description of the
@@ -176,12 +176,12 @@ RTX 30-series and later, and Apple M5) can run float32 matrix multiplies
 in a faster, lower-precision mode called TF32. Some libraries turn this on
 by default. pydreg turns it off, because it measurably reduces agreement
 with dREG. On one library (Jurkat ChRO-seq replicate 1), peak agreement
-dropped from 0.9998 to 0.996 Jaccard on NVIDIA and from 0.9997 to 0.995 on
+dropped from 0.9998 to 0.996 Jaccard on NVIDIA and from 0.9996 to 0.995 on
 an M5. The same peaks are found, but their edges shift. Results also start
 to differ between GPU models.
 
-`--tf32` turns it on if you prefer the speed: about 1.5x faster end to end
-on an A100 and an M5, 1.28x on an RTX 5080, and 1.2x on an L40S. It has no
+`--tf32` turns it on if you prefer the speed: about 1.85x faster end to end
+on an A100, 1.55x on an M5, 1.38x on an L40S, and 1.28x on an RTX 5080. It has no
 effect on older GPUs, which don't have TF32. Without `--tf32`, Pascal through
 Ada NVIDIA GPUs (Titan Xp, A100, L40S, RTX 3080) give bitwise-identical
 output; Blackwell (RTX 5080, compute capability 12.0) differs in raw score by

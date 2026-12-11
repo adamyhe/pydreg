@@ -17,7 +17,7 @@ The previous 1.0 results are archived under `figures/benchmark_results/1.0/`.
 | A | NVIDIA Titan Xp node (the one the published dREG baselines ran on) | `timing_scripts_cuda.sh` | all 12 | fp32 only (compute capability 6.1 has no TF32) | **done** 2026-12-10, see below (**Headline figures.**) |
 | B | NVIDIA A100 | `timing_scripts_cuda.sh` | Jurkat_ChROseq_1 | fp32 + tf32 | **done** 2026-12-10, see below |
 | C | NVIDIA L40S | `timing_scripts_cuda.sh` | Jurkat_ChROseq_1 | fp32 + tf32 | **done** 2026-12-10, see below |
-| D | Apple M5 | `timing_scripts_apple.sh` | Jurkat_ChROseq_1 | mlx + mlx-tf32 | **todo** |
+| D | Apple M5 | `timing_scripts_apple.sh` | Jurkat_ChROseq_1 | mlx + mlx-tf32 | **done** 2026-12-11, see below |
 | E | NVIDIA RTX 5080 (desktop) | `timing_scripts_cuda.sh` | Jurkat_ChROseq_1 | fp32 + tf32 | **done** 2026-12-10, see below |
 
 Run A is the only one that has to cover all 12 libraries, because it is the
@@ -150,10 +150,10 @@ cd figures && uv run python3 compare_cuda_runs.py    # needs bedtools on PATH
 ```
 
 The published reference in `adamyhe/pydreg-supporting-data` is run A (pydreg
-1.0.1, `src/` at `019ef1c`, Titan Xp, 2026-12-10). It replaced the
-2026-11-23 1.0.0 run via dataset PR #2. Until that PR is merged, the
-dataset's `main` still holds the 1.0.0 run, and the checks compare against
-that. Run A matches 1.0.0 to within `2.8e-5`, so either reference gives the
+1.0.1, `src/` at `019ef1c`, Titan Xp, 2026-12-10), which replaced the
+2026-11-23 1.0.0 run via dataset PR #2. Runs A-C and E were checked before
+PR #2 merged (against 1.0.0); run D was checked after (against 1.1 run A).
+Run A matches 1.0.0 to within `2.8e-5`, so either reference gives the
 same verdict. **All three fp32 checks (`scores`, `positions`, `peaks`)
 should pass**:
 
@@ -189,19 +189,20 @@ For tf32, there is no pass/fail. Expect Jaccard vs dREG around 0.996 and
 
 ## After all runs are in (maintainer)
 
-- Upload run A's outputs to the HF dataset's `pydreg/` folder, or copy them
-  to `figures/benchmark_data/pydreg/` for a local preview, and rerun
-  `plot_walltime.py`, `plot_memory.py` (bounds widened to `2-40 GiB` for 1.1's
-  sub-4 GiB runs), `plot_peak_agreement.py`, and `plot_score_exactness.py`.
-  Any file in `figures/benchmark_data/` overrides HF, so clear out stale ones
-  first.
-- Optionally re-run `figures/gpu_profiling/profile_gpu_all.sh` on the Titan Xp
-  node if refreshing the GPU time-breakdown panels (the SVR kernel itself is
-  unchanged, though VRAM and non-GPU stage times shrank).
-- Update `README.md`'s Performance numbers from run A's medians, update the
-  cross-hardware table in `docs/OPTIMIZATION.md` from B-E, append a
-  `docs/PERF_LOG.md` entry, and update the external technical note.
-- Then cut 1.1.0: version bump, `CHANGELOG.md`, `CITATION.cff`.
+- **Done (2026-12-11):** Run A's outputs were uploaded to the HF dataset's
+  `pydreg/` folder (dataset PR #2), and `plot_walltime.py`, `plot_memory.py`
+  (bounds widened to `2-40 GiB` for 1.1's sub-4 GiB runs), and
+  `plot_peak_agreement.py` were rerun (`plot_score_exactness.py` left as-is
+  for now; 1.1 scores agree with 1.0.0 to within `2.8e-5` vs the plot's
+  `0.0257` scale). (Any file in `figures/benchmark_data/` overrides HF, so
+  clear out stale ones before regenerating locally.)
+- **Done (2026-12-10, PR #44):** Re-ran `figures/gpu_profiling/profile_gpu_all.sh`
+  on the Titan Xp node and redrew `figures/plots/gpu_*.svg`.
+- **Done (2026-12-11):** Updated `README.md`, `docs/METHODS.md`,
+  `docs/OPTIMIZATION.md`, `docs/PERF_LOG.md`, and `figures/hf_data_card.md`
+  to 1.1 numbers. The external technical note still needs updating.
+- **Todo:** Cut 1.1.0: version bump (`pyproject.toml`, `uv.lock`),
+  `CHANGELOG.md`, `CITATION.cff`.
 
 ## Run A: Titan Xp (done 2026-12-10)
 
@@ -267,6 +268,39 @@ Compared with 1.0 on the same cards, fp32 wall time is 20% lower on A100
 (442.6 -> 353.3 s) and 23% lower on L40S (318.5 -> 244.9 s). Nearly all of the
 gain is peak calling (about 36% faster); scoring is unchanged. Peak RSS drops
 from about 6.0 to 3.7-3.8 GiB.
+
+## Run D: Apple M5 (done 2026-12-11)
+
+`Mac17,4` (local, AC power), Apple M5 (10-core CPU, 16 GiB unified memory),
+macOS 27.2.1, `mlx 0.32.0`, `pydreg 1.0.1 @ 026c5fc` (`src/` commits since
+`019ef1c`: `7521888`), `Jurkat_ChROseq_1`, `--cores 10 --seed 0`, under
+`caffeinate -ims` with a 5-minute cooldown between `mlx` and `mlx-tf32`.
+`numba.threading_layer()` is **`workqueue`** (flagged per "Code version";
+under MLX scoring, `7521888`'s lock only affects `infp._scan_chrom`, which
+still sped up from 3.15 s to 1.32 s vs 1.0). Artifacts are in
+`figures/benchmark_results/1.1/apple-m5/`.
+
+| | mlx (fp32) | mlx-tf32 |
+|---|---|---|
+| wall time | 1619.24 s (27.0 min) | 1046.63 s (17.4 min, 1.55x) |
+| scoring informative positions | 877.00 s | 546.67 s (1.60x) |
+| densify + merge (incl. gap-fill/densified scoring) | 643.49 s | 401.38 s |
+| peak calling | 89.21 s | 90.26 s |
+| writing outputs | 4.68 s | 4.70 s |
+| peak RSS | 3.63 GiB | 3.65 GiB |
+| Jaccard vs dREG | 0.999598 | 0.994760 |
+| max score diff vs published 1.1 run A | 2.50e-4 (passes) | 3.65e-3 |
+| positions in only one run | 7.00e-5 (passes) | 1.52e-3 |
+
+All fp32 checks pass against the published 1.1 run A Titan Xp run (Jaccard vs
+published pydreg `0.999735` for `mlx`, `0.994706` for `mlx-tf32`). Compared
+with 1.0 on the same Mac, peak calling dropped 30-33% (128.2 -> 89.2 s on
+`mlx`, 135.0 -> 90.3 s on `mlx-tf32`), output writing dropped 2.75x (12.8 ->
+4.7 s), scanning dropped 2.4-2.8x (3.15 -> 1.32 s on `mlx`, 3.05 -> 1.08 s on
+`mlx-tf32`), and peak RSS dropped from 4.93 / 6.00 GiB to 3.63 / 3.65 GiB.
+Total GPU scoring (`scorer.predict`) ran 2.6-3.0% slower on this daytime run
+than in the 1:05 AM 1.0 run, leaving `mlx` wall time slightly faster (1634.0
+-> 1619.2 s) and `mlx-tf32` 42 s faster (1088.6 -> 1046.6 s).
 
 ## Run E: RTX 5080 (done 2026-12-10)
 

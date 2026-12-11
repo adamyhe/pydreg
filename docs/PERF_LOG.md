@@ -5870,3 +5870,74 @@ in a subprocess and runs a multi-chromosome scan plus 20 rounds of feature
 binning on a worker thread against `numpy`-backend predict on the main
 thread, checking bit-identical output against the parent process's own
 layer.
+
+## 2026-12-10 — 1.1 re-benchmark runs A, B, C, E: Titan Xp (all 12), A100, L40S, and RTX 5080 (measurement only, no code change)
+
+CUDA half of the 1.1 re-benchmark (`figures/BENCHMARK_PLAN.md` runs A–C and E)
+measuring PR #42 (`019ef1c`, plus `7521888` on Sherlock), all with
+`--backend cupy --cores 16 --seed 0`. Artifacts in
+`figures/benchmark_results/1.1/{nvidia-titan-xp,nvidia-a100-sxm4-80gb,nvidia-l40s,nvidia-geforce-rtx-5080}/`.
+
+**Run A (Titan Xp, `cbsugpu01`, all 12 libraries, fp32):** all fp32 equivalence
+checks pass against published 1.0.0 (max `|dscore|` `2.56e-5`–`2.82e-5`,
+`only-in-one` `4.69e-6`–`2.25e-5`). Against dREG on the same host: median
+**6.14x** wall-time speedup (range `5.77x`–`6.44x`, was `5.17x` in 1.0),
+median **9.64x** peak RSS reduction (range `6.32x`–`10.62x`, was `5.67x`;
+peak RSS `3.41`–`6.00 GiB`, median `3.74 GiB`), and median **0.999727**
+Jaccard vs dREG (range `0.998408`–`0.999938`, was `0.999671`). Full 12-library
+sweep took ~3.1 h (was ~3.6 h). Run A replaced 1.0.0 as the published reference
+in `adamyhe/pydreg-supporting-data` (dataset PR #2). Refreshed GPU profiling
+captures on the same card (`figures/plots/gpu_*.svg`, PR #44) show 95–96%
+pydreg GPU utilization across all 12 libraries, median **6.88x** total GPU
+time (dREG / pydreg, **5.57x** busy-only), and **12x** / **941x** work per
+kernel launch / H2D memcpy.
+
+**Cross-hardware (`Jurkat_ChROseq_1`, runs A–C and E, paired with run D below):**
+
+| | Titan Xp | A100 | L40S | RTX 5080 |
+|---|---|---|---|---|
+| wall clock, fp32 | 681.6 s | 353.3 s | 244.9 s | 244.5 s |
+| wall clock, TF32 | n/a | 191.0 s (1.85x) | 177.2 s (1.38x) | 190.5 s (1.28x) |
+| scoring infp, fp32 / TF32 | 303.6 s | 137.4 s / 42.9 s | 90.9 s / 54.2 s | 96.3 s / 66.1 s |
+| peak calling, fp32 | 128.1 s | 90.6 s | 63.7 s | 73.1 s |
+| peak RSS, fp32 | 3.65 GiB | 3.76 GiB | 3.73 GiB | 4.01 GiB |
+| Jaccard vs dREG, fp32 | 0.999793 | 0.999793 | 0.999793 | 0.999793 |
+| Jaccard vs dREG, TF32 | n/a | 0.996177 | 0.996177 | 0.996170 |
+
+All fp32 checks pass. Pascal (Titan Xp), Ampere (A100), and Ada (L40S) agree
+bit for bit (`max |dscore|` `2.75e-5` vs 1.0.0); Blackwell (RTX 5080, SM 120)
+differs by at most `3.97e-5` from cuBLAS FP32 reduction order while matching
+the same `0.999793` Jaccard vs dREG. Compared with 1.0 on the same cards, fp32
+wall time dropped 20% on A100 (`442.6 -> 353.3 s`) and 23% on L40S
+(`318.5 -> 244.9 s`), and peak RSS dropped from ~`6.0 GiB` to `3.65`–`4.01 GiB`.
+
+## 2026-12-11 — 1.1 re-benchmark run D: Apple M5 (`mlx` and `mlx-tf32`)
+
+**Setup:** `Mac17,4` (local, AC power), Apple M5 (10-core CPU, 16 GiB unified
+memory), macOS 27.2.1, `mlx 0.32.0`, `pydreg 1.0.1 @ 026c5fc` (`src/` commits
+since `019ef1c`: `7521888`), `Jurkat_ChROseq_1`, `--cores 10 --seed 0`, under
+`caffeinate -ims` with a 5-minute cooldown between `mlx` and `mlx-tf32`.
+`numba.threading_layer()` is `workqueue`; under MLX scoring, `7521888`'s lock
+only affects `infp._scan_chrom` (which still sped up from 3.15 s to 1.32 s vs
+1.0). Artifacts in `figures/benchmark_results/1.1/apple-m5/`.
+
+| metric | `mlx` (1.1) | `mlx-tf32` (1.1) | `mlx` (1.0) | `mlx-tf32` (1.0) |
+|---|---:|---:|---:|---:|
+| wall time | 1619.24 s | 1046.63 s (1.55x) | 1633.98 s | 1088.58 s (1.50x) |
+| scanning infp | 1.32 s | 1.08 s | 3.15 s | 3.05 s |
+| scoring infp | 877.00 s | 546.67 s (1.60x) | 863.55 s | 531.31 s (1.63x) |
+| densify + merge | 643.49 s | 401.38 s | 622.45 s | 403.67 s |
+| peak calling | 89.21 s | 90.26 s | 128.16 s | 135.03 s |
+| writing outputs | 4.68 s | 4.70 s | 12.84 s | 12.97 s |
+| peak RSS | 3.63 GiB | 3.65 GiB | 4.93 GiB | 6.00 GiB |
+| Jaccard vs dREG | 0.999598 | 0.994760 | 0.999513 | 0.994692 |
+| max \|dscore\| vs pub | 2.50e-4 | 3.65e-3 | 2.25e-4 | 3.75e-3 |
+| only-in-one frac | 7.00e-5 | 1.52e-3 | 6.84e-5 | 1.54e-3 |
+
+All fp32 equivalence checks pass against the published 1.1 run A Titan Xp run
+(Jaccard vs published pydreg `0.999735` for `mlx`, `0.994706` for `mlx-tf32`;
+1.0 columns were checked against the 1.0.0 reference). PR #42 cut peak calling
+by 30-33% (CDF evals 7.62M -> 5.21M), output writing by 2.75x, infp scanning by
+2.4-2.8x, and peak RSS by 1.30-2.35 GiB (to ~3.64 GiB on both modes). Total
+GPU scoring (`scorer.predict`) ran 2.6-3.0% slower on this daytime run than in
+the 1:05 AM 1.0 run.
