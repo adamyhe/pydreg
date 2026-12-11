@@ -31,10 +31,36 @@ changed since the published dREG runs. The baselines are in the HF dataset
 
 ## Code version
 
-Benchmark `main` at or after `019ef1c` (PR #42 merged; `src/` unchanged from
-`019ef1c`). Don't modify anything under `src/` on a benchmark checkout.
-`env.txt` records the commit and flags uncommitted `src/` changes, and a run
-made with them is not usable.
+Benchmark the current `main`, at or after `019ef1c` (PR #42 merged). Later
+`src/` commits on `main` are fine if their `docs/PERF_LOG.md` entry says output is
+unchanged and they don't change performance on the backend and threading
+layer you run. As of 2026-12-10 the only one is `7521888`. It adds a lock
+that is active only under numba's workqueue threading layer and is a no-op
+under TBB or OpenMP. Run A (`src/` at `019ef1c`) and run E therefore stay
+comparable with runs on later `main`. List the `src/` commits since `019ef1c`
+with `git log --oneline 019ef1c..HEAD -- src/`, and put that list in your
+report. If any commit there isn't covered above, ask the maintainer before
+running.
+
+Record numba's threading layer in your report:
+
+```bash
+uv run python -c 'import numba, numpy as np
+@numba.njit(parallel=True)
+def f(a):
+    s = 0.0
+    for i in numba.prange(a.size):
+        s += a[i]
+    return s
+f(np.ones(10)); print(numba.threading_layer())'
+```
+
+On `workqueue`, `7521888` serializes some concurrent kernels, so timings
+may not be comparable. Flag it.
+
+Don't modify anything under `src/` on a benchmark checkout. `env.txt` records
+the commit and flags uncommitted `src/` changes, and a run made with them is
+not usable.
 
 ## Setup on a node
 
@@ -151,7 +177,8 @@ For tf32, there is no pass/fail. Expect Jaccard vs dREG around 0.996 and
    Commit them on a branch named `bench-1.1-<gpu-label>`, push that
    branch, and stop there.
 3. Report: GPU and node (from `env.txt`), whether the node was exclusive,
-   the per-library table and the medians `compare_cuda_runs.py` prints,
+   the `src/` commits since `019ef1c` and numba's threading layer (see
+   "Code version"), the per-library table and the medians `compare_cuda_runs.py` prints,
    any check failures with their numbers, and anything unusual in the
    logs (idle-check waits, retries, warnings beyond the known numba TBB
    one).
