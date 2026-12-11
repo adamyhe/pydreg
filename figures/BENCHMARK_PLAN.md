@@ -14,7 +14,7 @@ The previous 1.0 results are archived under `figures/benchmark_results/1.0/`.
 
 | # | hardware | script | libraries | modes | status |
 |---|---|---|---|---|---|
-| A | NVIDIA Titan Xp node (the one the published dREG baselines ran on) | `timing_scripts_cuda.sh` | all 12 | fp32 only (compute capability 6.1 has no TF32) | **todo** (**Headline figures.**) |
+| A | NVIDIA Titan Xp node (the one the published dREG baselines ran on) | `timing_scripts_cuda.sh` | all 12 | fp32 only (compute capability 6.1 has no TF32) | **done** 2026-12-10, see below (**Headline figures.**) |
 | B | NVIDIA A100 | `timing_scripts_cuda.sh` | Jurkat_ChROseq_1 | fp32 + tf32 | **todo** |
 | C | NVIDIA L40S | `timing_scripts_cuda.sh` | Jurkat_ChROseq_1 | fp32 + tf32 | **todo** |
 | D | Apple M5 | `timing_scripts_apple.sh` | Jurkat_ChROseq_1 | mlx + mlx-tf32 | **todo** |
@@ -171,6 +171,43 @@ For tf32, there is no pass/fail. Expect Jaccard vs dREG around 0.996 and
   cross-hardware table in `docs/OPTIMIZATION.md` from B-E, append a
   `docs/PERF_LOG.md` entry, and update the external technical note.
 - Then cut 1.1.0: version bump, `CHANGELOG.md`, `CITATION.cff`.
+
+## Run A: Titan Xp (done 2026-12-10)
+
+`cbsugpu01`, NVIDIA TITAN Xp (index 0, CC 6.1), driver 580.196.07, cupy
+14.1.1, Xeon E5-2620 v4, `pydreg 1.0.1` (`src/` identical to `019ef1c`), all
+12 libraries on local `/workdir`, `--cores 16 --seed 0`, default idle
+thresholds. No other users' jobs were running. Artifacts are in
+`figures/benchmark_results/1.1/nvidia-titan-xp/`.
+
+All fp32 checks pass on all 12 libraries: max score diff vs published 1.0.0
+`2.56e-5`-`2.82e-5`, positions in only one run `4.69e-6`-`2.25e-5`, Jaccard
+vs dREG at or above the published 1.0.0 run on 10 of 12 libraries (within `1.5e-5`
+below on G1 and Jurkat_PROseq).
+
+| | median | range |
+|---|---|---|
+| Jaccard vs dREG | 0.999727 | 0.998408-0.999938 |
+| wall time | 715.7 s | 577.2 s (`K562_groseq`)-2071.1 s (`G1`) |
+| speedup vs dREG | 6.14x | 5.77-6.44x |
+| peak RSS | 3.74 GiB | 3.41-6.00 GiB |
+| peak RSS reduction vs dREG | 9.64x | 6.32-10.62x |
+
+Versus 1.0 on the same card, the full sweep took ~3.1 h instead of ~3.6 h
+(`G1` and `K562_groseq` both ~15% faster), and peak RSS dropped ~2-4 GiB (`G1` 9.8 -> 6.0 GiB).
+`env.txt` reports "1 threads" because `nproc` honors `OMP_NUM_THREADS=1` from
+the login environment. The 1.0 run reports the same value, and numba still
+ran 16 threads.
+
+The `figures/gpu_profiling/` pydreg captures were refreshed on the same card
+(dREG captures reused from 1.0; Rgtsvm side unchanged), and
+`figures/plots/gpu_*.svg` were redrawn. pydreg is 95-96% GPU-busy during
+scoring on all 12 libraries. dREG's total GPU time is a median 6.88x pydreg's
+(5.57x busy-only); per operation, pydreg does 12x dREG's work per kernel launch
+and 941x per H2D memcpy. Profile from local disk: captures run from the Lustre
+repo `.venv` sometimes took 2-13 min to start and showed an 8-23 s idle lead-in
+before the first kernel. G3 and G6 were re-captured from a `/workdir` clone
+with local HF/numba/CuPy caches (3 s startup, no lead-in).
 
 ## Run E: RTX 5080 (done 2026-12-10)
 
