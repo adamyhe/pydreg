@@ -42,9 +42,9 @@ text { font-family: DejaVu Sans, Helvetica, Arial, sans-serif; fill: #202124; }
 <circle cx="524.1" cy="171.0" r="7" fill="#2a78d6" stroke="#fff" stroke-width="1.5"><title>G1 pydreg: 110.7 positions/launch, 5,990.53us avg per op, 17,120,769 positions</title></circle>
 <text x="854" y="176.0" class="gap">12x</text>
 <text x="178" y="202.0" class="rowlabel" text-anchor="end">G3</text>
-<line x1="348.7" y1="197.0" x2="523.7" y2="197.0" class="connector"/>
+<line x1="348.7" y1="197.0" x2="523.8" y2="197.0" class="connector"/>
 <circle cx="348.7" cy="197.0" r="7" fill="#eb6834" stroke="#fff" stroke-width="1.5"><title>G3 dREG: 8.9 positions/launch, 2,483.12us avg per op, 9,201,344 positions</title></circle>
-<circle cx="523.7" cy="197.0" r="7" fill="#2a78d6" stroke="#fff" stroke-width="1.5"><title>G3 pydreg: 110.1 positions/launch, 5,904.74us avg per op, 9,201,344 positions</title></circle>
+<circle cx="523.8" cy="197.0" r="7" fill="#2a78d6" stroke="#fff" stroke-width="1.5"><title>G3 pydreg: 110.2 positions/launch, 5,896.48us avg per op, 9,201,344 positions</title></circle>
 <text x="854" y="202.0" class="gap">12x</text>
 <text x="178" y="228.0" class="rowlabel" text-anchor="end">G5</text>
 <line x1="349.6" y1="223.0" x2="523.8" y2="223.0" class="connector"/>
@@ -52,9 +52,9 @@ text { font-family: DejaVu Sans, Helvetica, Arial, sans-serif; fill: #202124; }
 <circle cx="523.8" cy="223.0" r="7" fill="#2a78d6" stroke="#fff" stroke-width="1.5"><title>G5 pydreg: 110.2 positions/launch, 5,722.99us avg per op, 8,678,964 positions</title></circle>
 <text x="854" y="228.0" class="gap">12x</text>
 <text x="178" y="254.0" class="rowlabel" text-anchor="end">G6</text>
-<line x1="347.4" y1="249.0" x2="522.3" y2="249.0" class="connector"/>
+<line x1="347.4" y1="249.0" x2="522.7" y2="249.0" class="connector"/>
 <circle cx="347.4" cy="249.0" r="7" fill="#eb6834" stroke="#fff" stroke-width="1.5"><title>G6 dREG: 8.8 positions/launch, 2,486.58us avg per op, 5,890,140 positions</title></circle>
-<circle cx="522.3" cy="249.0" r="7" fill="#2a78d6" stroke="#fff" stroke-width="1.5"><title>G6 pydreg: 107.9 positions/launch, 5,571.15us avg per op, 5,890,140 positions</title></circle>
+<circle cx="522.7" cy="249.0" r="7" fill="#2a78d6" stroke="#fff" stroke-width="1.5"><title>G6 pydreg: 108.4 positions/launch, 5,563.76us avg per op, 5,890,140 positions</title></circle>
 <text x="854" y="254.0" class="gap">12x</text>
 <text x="178" y="280.0" class="rowlabel" text-anchor="end">G7</text>
 <line x1="347.2" y1="275.0" x2="522.7" y2="275.0" class="connector"/>
@@ -114,9 +114,9 @@ text { font-family: DejaVu Sans, Helvetica, Arial, sans-serif; fill: #202124; }
 <circle cx="775.8" cy="561.0" r="7" fill="#2a78d6" stroke="#fff" stroke-width="1.5"><title>G1 pydreg: 4,094.9 positions/call, 523.98us avg per op, 17,120,769 positions</title></circle>
 <text x="854" y="566.0" class="gap">935x</text>
 <text x="178" y="592.0" class="rowlabel" text-anchor="end">G3</text>
-<line x1="298.5" y1="587.0" x2="775.4" y2="587.0" class="connector"/>
+<line x1="298.5" y1="587.0" x2="775.5" y2="587.0" class="connector"/>
 <circle cx="298.5" cy="587.0" r="7" fill="#eb6834" stroke="#fff" stroke-width="1.5"><title>G3 dREG: 4.4 positions/call, 2.06us avg per op, 9,201,344 positions</title></circle>
-<circle cx="775.4" cy="587.0" r="7" fill="#2a78d6" stroke="#fff" stroke-width="1.5"><title>G3 pydreg: 4,075.0 positions/call, 526.79us avg per op, 9,201,344 positions</title></circle>
+<circle cx="775.5" cy="587.0" r="7" fill="#2a78d6" stroke="#fff" stroke-width="1.5"><title>G3 pydreg: 4,076.8 positions/call, 517.08us avg per op, 9,201,344 positions</title></circle>
 <text x="854" y="592.0" class="gap">937x</text>
 <text x="178" y="618.0" class="rowlabel" text-anchor="end">G5</text>
 <line x1="299.4" y1="613.0" x2="775.4" y2="613.0" class="connector"/>
@@ -124,10 +124,10 @@ text { font-family: DejaVu Sans, Helvetica, Arial, sans-serif; fill: #202124; }
 <circle cx="775.4" cy="613.0" r="7" fill="#2a78d6" stroke="#fff" stroke-width="1.5"><title>G5 pydreg: 4,074.6 positions/call, 527.68us avg per op, 8,678,964 positions</title></circle>
 <text x="854" y="618.0" class="gap">924x</text>
 <text x="178" y="644.0" class="rowlabel" text-anchor="end">G6</text>
-<line x1="297.2" y1="639.0" x2="773.0" y2="639.0" class="connector"/>
+<line x1="297.2" y1="639.0" x2="773.4" y2="639.0" class="connector"/>
 <circle cx="297.2" cy="639.0" r="7" fill="#eb6834" stroke="#fff" stroke-width="1.5"><title>G6 dREG: 4.3 positions/call, 2.06us avg per op, 5,890,140 positions</title></circle>
-<circle cx="773.0" cy="639.0" r="7" fill="#2a78d6" stroke="#fff" stroke-width="1.5"><title>G6 pydreg: 3,937.3 positions/call, 506.99us avg per op, 5,890,140 positions</title></circle>
-<text x="854" y="644.0" class="gap">922x</text>
+<circle cx="773.4" cy="639.0" r="7" fill="#2a78d6" stroke="#fff" stroke-width="1.5"><title>G6 pydreg: 3,955.8 positions/call, 504.58us avg per op, 5,890,140 positions</title></circle>
+<text x="854" y="644.0" class="gap">926x</text>
 <text x="178" y="670.0" class="rowlabel" text-anchor="end">G7</text>
 <line x1="296.9" y1="665.0" x2="773.6" y2="665.0" class="connector"/>
 <circle cx="296.9" cy="665.0" r="7" fill="#eb6834" stroke="#fff" stroke-width="1.5"><title>G7 dREG: 4.3 positions/call, 2.06us avg per op, 5,839,230 positions</title></circle>

@@ -48,10 +48,10 @@ text { font-family: DejaVu Sans, Helvetica, Arial, sans-serif; fill: #202124; }
 <rect x="264.7" y="179" width="238.5" height="17" fill="#1baf7a"><title>G3 dREG kernel compute: 3,008.3s (76.1% of 3,956s); 1,028,984 kernel launches, 2,114,848 H2D memcpy calls, 9,201,344 positions</title></rect>
 <rect x="503.2" y="179" width="0.4" height="17" fill="#4a3aa7"><title>G3 dREG memcpy: 5.2s (0.1% of 3,956s); 1,028,984 kernel launches, 2,114,848 H2D memcpy calls, 9,201,344 positions</title></rect>
 <text x="511.6" y="192" class="panelstat">dREG 3,956s</text>
-<rect x="190.0" y="201" width="2.1" height="17" fill="#c7c6bd"><title>G3 pydreg scheduling idle: 26.3s (4.4% of 593s); 83,558 kernel launches, 2,258 H2D memcpy calls, 9,201,344 positions</title></rect>
-<rect x="192.1" y="201" width="44.8" height="17" fill="#1baf7a"><title>G3 pydreg kernel compute: 565.6s (95.4% of 593s); 83,558 kernel launches, 2,258 H2D memcpy calls, 9,201,344 positions</title></rect>
-<rect x="236.9" y="201" width="0.4" height="17" fill="#4a3aa7"><title>G3 pydreg memcpy: 1.2s (0.2% of 593s); 83,558 kernel launches, 2,258 H2D memcpy calls, 9,201,344 positions</title></rect>
-<text x="245.0" y="214" class="panelstat">pydreg 593s</text>
+<rect x="190.0" y="201" width="1.9" height="17" fill="#c7c6bd"><title>G3 pydreg scheduling idle: 24.3s (4.1% of 590s); 83,509 kernel launches, 2,257 H2D memcpy calls, 9,201,344 positions</title></rect>
+<rect x="191.9" y="201" width="44.8" height="17" fill="#1baf7a"><title>G3 pydreg kernel compute: 564.4s (95.7% of 590s); 83,509 kernel launches, 2,257 H2D memcpy calls, 9,201,344 positions</title></rect>
+<rect x="236.7" y="201" width="0.4" height="17" fill="#4a3aa7"><title>G3 pydreg memcpy: 1.2s (0.2% of 590s); 83,509 kernel launches, 2,257 H2D memcpy calls, 9,201,344 positions</title></rect>
+<text x="244.8" y="214" class="panelstat">pydreg 590s</text>
 <text x="1024" y="203.5" class="gap" text-anchor="end">6.7x</text>
 <text x="174" y="266.5" class="rowlabel" text-anchor="end">G5</text>
 <rect x="190.0" y="242" width="65.9" height="17" fill="#c7c6bd"><title>G5 dREG scheduling idle: 830.9s (22.8% of 3,638s); 958,511 kernel launches, 1,969,162 H2D memcpy calls, 8,678,964 positions</title></rect>
@@ -68,11 +68,11 @@ text { font-family: DejaVu Sans, Helvetica, Arial, sans-serif; fill: #202124; }
 <rect x="233.5" y="305" width="155.6" height="17" fill="#1baf7a"><title>G6 dREG kernel compute: 1,962.7s (78.0% of 2,515s); 670,734 kernel launches, 1,379,388 H2D memcpy calls, 5,890,140 positions</title></rect>
 <rect x="389.1" y="305" width="0.4" height="17" fill="#4a3aa7"><title>G6 dREG memcpy: 3.4s (0.1% of 2,515s); 670,734 kernel launches, 1,379,388 H2D memcpy calls, 5,890,140 positions</title></rect>
 <text x="397.4" y="318" class="panelstat">dREG 2,515s</text>
-<rect x="190.0" y="327" width="1.5" height="17" fill="#c7c6bd"><title>G6 pydreg scheduling idle: 19.4s (5.3% of 369s); 54,575 kernel launches, 1,496 H2D memcpy calls, 5,890,140 positions</title></rect>
-<rect x="191.5" y="327" width="27.7" height="17" fill="#1baf7a"><title>G6 pydreg kernel compute: 348.8s (94.5% of 369s); 54,575 kernel launches, 1,496 H2D memcpy calls, 5,890,140 positions</title></rect>
-<rect x="219.2" y="327" width="0.4" height="17" fill="#4a3aa7"><title>G6 pydreg memcpy: 0.8s (0.2% of 369s); 54,575 kernel launches, 1,496 H2D memcpy calls, 5,890,140 positions</title></rect>
-<text x="227.3" y="340" class="panelstat">pydreg 369s</text>
-<text x="1024" y="329.5" class="gap" text-anchor="end">6.8x</text>
+<rect x="190.0" y="327" width="1.2" height="17" fill="#c7c6bd"><title>G6 pydreg scheduling idle: 15.2s (4.2% of 363s); 54,315 kernel launches, 1,489 H2D memcpy calls, 5,890,140 positions</title></rect>
+<rect x="191.2" y="327" width="27.5" height="17" fill="#1baf7a"><title>G6 pydreg kernel compute: 346.6s (95.6% of 363s); 54,315 kernel launches, 1,489 H2D memcpy calls, 5,890,140 positions</title></rect>
+<rect x="218.7" y="327" width="0.4" height="17" fill="#4a3aa7"><title>G6 pydreg memcpy: 0.8s (0.2% of 363s); 54,315 kernel launches, 1,489 H2D memcpy calls, 5,890,140 positions</title></rect>
+<text x="226.7" y="340" class="panelstat">pydreg 363s</text>
+<text x="1024" y="329.5" class="gap" text-anchor="end">6.9x</text>
 <text x="174" y="392.5" class="rowlabel" text-anchor="end">G7</text>
 <rect x="190.0" y="368" width="42.0" height="17" fill="#c7c6bd"><title>G7 dREG scheduling idle: 529.4s (21.3% of 2,487s); 667,552 kernel launches, 1,373,024 H2D memcpy calls, 5,839,230 positions</title></rect>
 <rect x="232.0" y="368" width="154.9" height="17" fill="#1baf7a"><title>G7 dREG kernel compute: 1,954.1s (78.6% of 2,487s); 667,552 kernel launches, 1,373,024 H2D memcpy calls, 5,839,230 positions</title></rect>
