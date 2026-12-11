@@ -25,6 +25,7 @@ import numba
 import numpy as np
 
 from . import io
+from ._numba_guard import parallel_guard
 
 VAL_AT_MIN = 0.01
 _ALPHA_LN99 = np.log(1 / VAL_AT_MIN - 1)  # ln(99)
@@ -198,9 +199,10 @@ def _binned_sums_batch(csum, offsets, window_sizes, half_n_windows):
     window_sizes = np.asarray(window_sizes, dtype=np.int64)
     half_n_windows = np.asarray(half_n_windows, dtype=np.int64)
     offsets = np.asarray(offsets, dtype=np.int64)
-    return _binned_sums_batch_numba(
-        csum, offsets, window_sizes, half_n_windows, n_features
-    )
+    with parallel_guard():
+        return _binned_sums_batch_numba(
+            csum, offsets, window_sizes, half_n_windows, n_features
+        )
 
 
 # Safety cap on one shared raw-fetch buffer's genomic span, in case a run of

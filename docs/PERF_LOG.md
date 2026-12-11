@@ -5809,3 +5809,64 @@ to `.bed.gz` + `.bed.gz.tbi` without writing an uncompressed `.bed` temp file).
   parallel behind the ~4.4 s `infp.bw` bigWig write in `_write_outputs`).
 - Full pytest suite (including real RTX 5080 CUDA tests): 168 passed, 3 skipped
   (Metal-only).
+
+## 2026-12-10 — Serialize numba parallel kernels under the workqueue threading layer (crash fix; no cost under TBB/OpenMP)
+
+**Found by** the 1.1 A100/L40S re-benchmark on Sherlock: both runs aborted
+~1 s into the informative-position scan with `Numba workqueue threading
+layer is terminating: Concurrent access has been detected`, and the pytest
+suite aborted at ~42%. The benchmark container
+(`uv:python3.12-bookworm-slim`) has neither `libgomp` nor TBB, so numba
+falls back to its workqueue layer, which aborts if two Python threads launch
+`parallel=True` kernels at once. TBB and OpenMP allow it, which is why the
+TITAN Xp and RTX 5080 runs (hosts with `libgomp`) never showed it.
+
+**Two overlapping call patterns:**
+- `infp._scan_chrom` reads and sums the minus strand on a worker thread
+  while the main thread does the plus strand. Since PR #42, `io.windowed_sum`
+  sums through the `parallel=True` `_sum_tiles_numba`, so this crashes every
+  run under workqueue (new in 1.1rc).
+- `pipeline._score_positions` prefetches the next chunk's features
+  (`features._binned_sums_batch_numba`) on a worker thread while the main
+  thread scores the current chunk. On the `numpy` backend that is
+  `models._rbf_accumulate`, also `parallel=True`. This predates 1.0.1 and
+  only affects CPU-only runs. GPU scoring doesn't call numba, so no
+  benchmark caught it.
+
+**Fix:** `pydreg/_numba_guard.parallel_guard()`, which every caller of a
+`parallel=True` kernel now goes through (`io.windowed_sum` ×2,
+`infp._windowed_sums_from_fine`, `features._binned_sums_batch`,
+`DREGModel.predict`). It checks `numba.threading_layer()` once (after
+`numba.get_num_threads()` starts the pool) and returns a shared
+`threading.Lock` under workqueue, or a no-op `contextlib.nullcontext()`
+otherwise. Under TBB/OpenMP the code path is unchanged. Under workqueue only
+the kernel calls are serialized; the bigWig reads and other work around them
+still overlap. Alternatives rejected:
+- restructuring `_scan_chrom` to sum both strands on one thread: costs every
+  platform a little and misses the scoring case;
+- an unconditional lock: would serialize CPU-backend extraction against
+  scoring on normal systems;
+- a `tbb` dependency: wheels don't cover every platform, and numba needs
+  2021.6+.
+
+**Validation** (Sherlock CPU node, AMD EPYC 9384X, 16 cores, inside the
+benchmark container, `Jurkat_ChROseq_1` on node-local disk, 3 timed
+`get_informative_positions` runs after one warm-up; TBB layer via
+`pip install tbb`, which numba picks up):
+
+| run | layer | infp median (min) | positions | 8,192 numpy-backend scores (via `_score_positions`, prefetch on) |
+|---|---|---|---|---|
+| `main` | workqueue | aborted (exit 134) | — | — |
+| `main` | tbb | 7.68 s (7.48); repeat 7.68 s (7.66) | 4,997,104 (reference) | reference |
+| branch | tbb | 7.66 s (6.39); repeat 7.49 s (7.19) | bit-identical | bit-identical |
+| branch | workqueue | 8.04 s (7.04) | bit-identical | bit-identical |
+
+No measurable cost under TBB (branch medians 7.66/7.49 s vs `main`'s
+7.68/7.68 s, within run-to-run noise). Under workqueue, where `main`
+crashes, the scan takes about 0.4 s longer than under TBB. Full suite: 168
+passed, 5 skipped (CUDA/Metal) both under workqueue (the container default)
+and with TBB available. The new `tests/test_numba_guard.py` forces workqueue
+in a subprocess and runs a multi-chromosome scan plus 20 rounds of feature
+binning on a worker thread against `numpy`-backend predict on the main
+thread, checking bit-identical output against the parent process's own
+layer.

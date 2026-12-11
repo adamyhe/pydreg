@@ -17,6 +17,7 @@ import pandas as pd
 from tqdm.auto import tqdm
 
 from . import io
+from ._numba_guard import parallel_guard
 
 MIN_CHROM_SIZE = 2500
 WINDOW_OR, DEPTH_OR = 100, 2
@@ -57,7 +58,8 @@ def _windowed_sums_from_fine(fine, phase, window, step):
     n_bins = (fine.shape[0] - off) // ratio
     if n_bins <= 0:
         return np.zeros(0)
-    return _windowed_sums_numba(fine, off, ratio, n_bins)
+    with parallel_guard():
+        return _windowed_sums_numba(fine, off, ratio, n_bins)
 
 
 def _dedupe_centers(chrom_size, centers, stride=1):

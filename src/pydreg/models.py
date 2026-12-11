@@ -72,6 +72,7 @@ import math
 import numba
 import numpy as np
 
+from ._numba_guard import parallel_guard
 from ._safetensors_io import open_safetensors
 
 HF_REPO_ID = "adamyhe/pydreg"
@@ -221,14 +222,15 @@ class DREGModel:
                 sv_block = self.SV[start:end]
                 cross = cross_flat[: n_queries * width].reshape(n_queries, width)
                 np.matmul(X_scaled, sv_block.T, out=cross)
-                _rbf_accumulate(
-                    cross,
-                    sq_x,
-                    self._sq_sv[start:end],
-                    self.gamma,
-                    self.coefs[start:end],
-                    y_scaled,
-                )
+                with parallel_guard():
+                    _rbf_accumulate(
+                        cross,
+                        sq_x,
+                        self._sq_sv[start:end],
+                        self.gamma,
+                        self.coefs[start:end],
+                        y_scaled,
+                    )
         y_scaled -= self.rho
 
         return y_scaled * self.y_scale + self.y_center
