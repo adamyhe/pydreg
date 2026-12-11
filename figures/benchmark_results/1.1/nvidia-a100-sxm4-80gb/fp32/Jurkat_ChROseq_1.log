@@ -1,0 +1,21 @@
+2026-12-10 19:04:32,860 INFO loading models...
+2026-12-10 19:04:35,762 INFO loading models done in 2.90s
+2026-12-10 19:04:36,485 INFO using cupy backend (query_chunk=4096)
+2026-12-10 19:04:36,485 INFO scanning informative positions...
+2026-12-10 19:04:40,748 INFO scanning informative positions done in 4.26s
+2026-12-10 19:04:40,748 INFO 4997104 informative positions found
+2026-12-10 19:04:40,749 INFO scoring informative positions...
+2026-12-10 19:06:58,083 INFO scoring informative positions: 25.06s extracting features, 135.81s in scorer.predict (these overlap, so they don't sum to this step's wall time)
+2026-12-10 19:06:58,108 INFO scoring informative positions done in 137.36s
+2026-12-10 19:06:58,193 INFO densifying and merging into broad peaks...
+2026-12-10 19:06:58,517 INFO informative score distribution: min=-0.1934 q01=-0.0371 median=0.0017 q99=0.9527 max=1.5837; negative=2231672 zero=0 noise=4463344 sigma=0.0110141
+2026-12-10 19:07:07,796 INFO scoring gap-filled positions: 7.95s extracting features, 3.50s in scorer.predict (these overlap, so they don't sum to this step's wall time)
+2026-12-10 19:08:37,797 INFO scoring 10bp-densified broad-peak positions: 17.58s extracting features, 85.74s in scorer.predict (these overlap, so they don't sum to this step's wall time)
+2026-12-10 19:08:40,363 INFO densifying and merging into broad peaks done in 102.17s
+2026-12-10 19:08:40,364 INFO min_score=0.0761, 7701405 dense positions, 47875 broad peaks
+2026-12-10 19:08:40,503 INFO calling peaks...
+2026-12-10 19:08:40,894 INFO calling 43704 broad peaks in 448 blocks of up to 100 with 16 peak-calling process(es) (pmv_laplace_cdf_maxpts=25000, pmv_laplace_cdf_eps=0.001, pmv_laplace_tail_tol=1e-06, seed=0)
+2026-12-10 19:10:11,078 INFO peak-calling profile: 1411.19s block CPU time, 1368.05s in 82734 pmv_laplace call(s) / 5244932 CDF eval(s), 33.06s non-pmv find_rf_peaks, 10.09s other block overhead
+2026-12-10 19:10:11,121 INFO calling peaks done in 90.62s
+2026-12-10 19:10:11,121 INFO 85444 raw candidate peaks, 48171 significant
+2026-12-10 19:10:19,812 INFO writing outputs done in 8.69s

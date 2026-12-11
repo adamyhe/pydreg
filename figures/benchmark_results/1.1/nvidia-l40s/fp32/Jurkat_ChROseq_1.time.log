@@ -1,0 +1,23 @@
+	Command being timed: "/lscratch/ayhe/55475552/shim/pydreg /lscratch/ayhe/55475552/data/Jurkat_ChROseq_1.pl.bw /lscratch/ayhe/55475552/data/Jurkat_ChROseq_1.mn.bw /lscratch/ayhe/55475552/output/cuda/nvidia-l40s/fp32/Jurkat_ChROseq_1 -v --no-progress --backend cupy --cores 16 --seed 0"
+	User time (seconds): 1167.89
+	System time (seconds): 86.42
+	Percent of CPU this job got: 512%
+	Elapsed (wall clock) time (h:mm:ss or m:ss): 4:04.88
+	Average shared text size (kbytes): 0
+	Average unshared data size (kbytes): 0
+	Average stack size (kbytes): 0
+	Average total size (kbytes): 0
+	Maximum resident set size (kbytes): 3913276
+	Average resident set size (kbytes): 0
+	Major (requiring I/O) page faults: 289
+	Minor (reclaiming a frame) page faults: 8188474
+	Voluntary context switches: 2437545
+	Involuntary context switches: 72942
+	Swaps: 0
+	File system inputs: 723800
+	File system outputs: 606504
+	Socket messages sent: 0
+	Socket messages received: 0
+	Signals delivered: 0
+	Page size (bytes): 4096
+	Exit status: 0
