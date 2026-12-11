@@ -14,6 +14,22 @@ approaches that were tried and rejected, are in
 
 ## [Unreleased]
 
+### Fixed
+- pydreg no longer aborts with `Numba workqueue threading layer is
+  terminating: Concurrent access has been detected` on systems where numba
+  has neither TBB (2021.6+) nor OpenMP (`libgomp`), such as slim or
+  distroless containers. pydreg runs some numba kernels from two threads at
+  once (the informative-position scan's two strands, and feature prefetch
+  alongside `numpy`-backend scoring); numba's fallback "workqueue" layer
+  doesn't allow that. The informative-position case was new since 1.0.1 and
+  crashed every run there; the scoring case dates from earlier and affected
+  CPU-only runs. Under workqueue those kernel calls now take turns. With TBB
+  or OpenMP nothing changes. Output is identical either way.
+
+### Added
+- `tests/test_numba_guard.py`, which forces numba's workqueue layer in a
+  subprocess and runs both overlapping code paths.
+
 ## [1.0.1] - 2026-12-09
 
 Fixes a crash when writing `.dREG.infp.bw` on some tracks. Called peaks are

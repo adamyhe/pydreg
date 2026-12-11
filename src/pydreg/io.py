@@ -12,6 +12,7 @@ import numba
 import numpy as np
 from figwig import BigWigWriter
 
+from ._numba_guard import parallel_guard
 from ._tabix import write_bgzf_bed_and_tabix
 
 logger = logging.getLogger(__name__)
@@ -67,7 +68,8 @@ def windowed_sum(bw, chrom, phase, window, chrom_size):
     if n_bins <= chunk_bins:
         width = n_bins * window
         raw = bw.read([chrom], [phase], width=width, missing=0.0, n_jobs=_N_JOBS)
-        _sum_tiles_numba(raw[0], window, result, 0)
+        with parallel_guard():
+            _sum_tiles_numba(raw[0], window, result, 0)
         _check_finite_sums(result, chrom)
         return result
 
@@ -78,7 +80,8 @@ def windowed_sum(bw, chrom, phase, window, chrom_size):
         this_bins = min(remaining, chunk_bins)
         this_width = this_bins * window
         raw = bw.read([chrom], [offset], width=this_width, missing=0.0, n_jobs=_N_JOBS)
-        _sum_tiles_numba(raw[0], window, result, pos)
+        with parallel_guard():
+            _sum_tiles_numba(raw[0], window, result, pos)
         pos += this_bins
         offset += this_width
         remaining -= this_bins
