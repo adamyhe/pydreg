@@ -149,16 +149,20 @@ inflated every stage ~1.9x (`docs/PERF_LOG.md`, 2026-11-21).
 cd figures && uv run python3 compare_cuda_runs.py    # needs bedtools on PATH
 ```
 
-Because `adamyhe/pydreg-supporting-data` holds the 1.0.0 Titan Xp run (which
-already used the fused CUDA kernel), **all three fp32 checks (`scores`,
-`positions`, `peaks`) should now pass** against the published reference:
+The published reference in `adamyhe/pydreg-supporting-data` is run A (pydreg
+1.0.1, `src/` at `019ef1c`, Titan Xp, 2026-12-10). It replaced the
+2026-11-23 1.0.0 run via dataset PR #2. Until that PR is merged, the
+dataset's `main` still holds the 1.0.0 run, and the checks compare against
+that. Run A matches 1.0.0 to within `2.8e-5`, so either reference gives the
+same verdict. **All three fp32 checks (`scores`, `positions`, `peaks`)
+should pass**:
 
-- Jaccard vs dREG within 0.001 of the published 1.0.0 run (expect essentially
+- Jaccard vs dREG within 0.001 of the published run (expect essentially
   identical, e.g. `0.999793` on `Jurkat_ChROseq_1`).
-- Max score diff vs published 1.0.0 under `1e-3` (expect `< 1e-4`: `sq_sv`
-  is now cast from float64 `np.einsum` instead of GPU float32 `cp.sum`, and
-  Blackwell CC 12.0 uses a different cuBLAS SGEMM reduction order, shifting
-  scores by at most ~`4e-5` on RTX 5080).
+- Max score diff vs the published run under `1e-3` (expect `< 1e-4`.
+  Different GPU architectures accumulate cuBLAS SGEMM in different orders,
+  so scores shift by up to a few `1e-5`. For example, RTX 5080 (Blackwell,
+  CC 12.0) differed from 1.0.0 by at most `3.97e-5`).
 - `only-frac` under `1e-4` (measured `1.53e-5` on RTX 5080). Any failure on
   fp32 is unexpected: stop and investigate.
 
