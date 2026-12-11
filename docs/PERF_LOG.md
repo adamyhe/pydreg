@@ -5870,3 +5870,33 @@ in a subprocess and runs a multi-chromosome scan plus 20 rounds of feature
 binning on a worker thread against `numpy`-backend predict on the main
 thread, checking bit-identical output against the parent process's own
 layer.
+
+## 2026-12-11 — 1.1 re-benchmark run D: Apple M5 (`mlx` and `mlx-tf32`)
+
+**Setup:** `Mac17,4` (local, AC power), Apple M5 (10-core CPU, 16 GiB unified
+memory), macOS 27.2.1, `mlx 0.32.0`, `pydreg 1.0.1 @ 026c5fc` (`src/` commits
+since `019ef1c`: `7521888`), `Jurkat_ChROseq_1`, `--cores 10 --seed 0`, under
+`caffeinate -ims` with a 5-minute cooldown between `mlx` and `mlx-tf32`.
+`numba.threading_layer()` is `workqueue`; under MLX scoring, `7521888`'s lock
+only affects `infp._scan_chrom` (which still sped up from 3.15 s to 1.32 s vs
+1.0). Artifacts in `figures/benchmark_results/1.1/apple-m5/`.
+
+| metric | `mlx` (1.1) | `mlx-tf32` (1.1) | `mlx` (1.0) | `mlx-tf32` (1.0) |
+|---|---:|---:|---:|---:|
+| wall time | 1619.24 s | 1046.63 s (1.55x) | 1633.98 s | 1088.58 s (1.50x) |
+| scanning infp | 1.32 s | 1.08 s | 3.15 s | 3.05 s |
+| scoring infp | 877.00 s | 546.67 s (1.60x) | 863.55 s | 531.31 s (1.63x) |
+| densify + merge | 643.49 s | 401.38 s | 622.45 s | 403.67 s |
+| peak calling | 89.21 s | 90.26 s | 128.16 s | 135.03 s |
+| writing outputs | 4.68 s | 4.70 s | 12.84 s | 12.97 s |
+| peak RSS | 3.63 GiB | 3.65 GiB | 4.93 GiB | 6.00 GiB |
+| Jaccard vs dREG | 0.999598 | 0.994760 | 0.999513 | 0.994692 |
+| max \|dscore\| vs pub | 2.50e-4 | 3.65e-3 | 2.25e-4 | 3.75e-3 |
+| only-in-one frac | 7.00e-5 | 1.52e-3 | 6.84e-5 | 1.54e-3 |
+
+All fp32 equivalence checks pass against the published 1.0.0 Titan Xp run
+(Jaccard vs published pydreg `0.999735` for `mlx`, `0.994706` for `mlx-tf32`).
+PR #42 cut peak calling by 30-33% (CDF evals 7.62M -> 5.21M), output writing
+by 2.75x, infp scanning by 2.4-2.8x, and peak RSS by 1.30-2.35 GiB (to ~3.64
+GiB on both modes). GPU scoring ran 1.6-3.4% slower on this daytime run than
+in the 1:05 AM 1.0 run.

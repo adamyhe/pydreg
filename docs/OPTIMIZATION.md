@@ -30,13 +30,13 @@ For one library (Jurkat ChRO-seq replicate 1, about 5M informative positions), w
 
 | hardware | wall time | with `--tf32` | peak RSS | Jaccard vs dREG (`--tf32`) |
 |---|---|---|---|---|
-| NVIDIA L40S | 5.3 min | 4.4 min (1.21x) | 6.0 GiB | 0.99979 (0.99618) |
-| NVIDIA RTX 3080 | 6.3 min | 5.0 min (1.26x) | 6.2 GiB | 0.99979 (0.99618) |
-| NVIDIA A100 | 7.4 min | 4.9 min (1.51x) | 6.0 GiB | 0.99979 (0.99618) |
-| NVIDIA Titan Xp | 13.7 min | n/a | 5.8 GiB | 0.99979 |
-| Apple M5, `mlx` | 27.2 min | 18.1 min (1.50x) | 4.9 GiB | 0.99951 (0.99469) |
+| NVIDIA L40S | 4.1 min | 3.0 min (1.38x) | 3.7 GiB | 0.99979 (0.99618) |
+| NVIDIA RTX 5080 | 4.1 min | 3.2 min (1.28x) | 4.0 GiB | 0.99979 (0.99617) |
+| NVIDIA A100 | 5.9 min | 3.2 min (1.85x) | 3.8 GiB | 0.99979 (0.99618) |
+| NVIDIA Titan Xp | 11.4 min | n/a | 3.6 GiB | 0.99979 |
+| Apple M5, `mlx` | 27.0 min | 17.4 min (1.55x) | 3.6 GiB | 0.99960 (0.99476) |
 
-The NVIDIA runs above used 16 CPU cores (pydreg 1.0.0) and the M5 run used its 10. dREG took 72 min on this library on the Titan Xp node. Peak calling runs on the CPU, so the host CPU matters too: the A100's node is slower than the L40S's here. Full 1.0 logs are in [`figures/benchmark_results/1.0/`](../figures/benchmark_results/1.0/). With the 1.1 optimizations (`019ef1c`) on an NVIDIA RTX 5080 (Ryzen 7 9800X3D, 16 threads), `Jurkat_ChROseq_1` runs in **4.1 min** (`fp32`) / **3.2 min** (`--tf32`, 1.28x) at **4.0 GiB / 3.85 GiB peak RSS** and **0.99979 (0.99617)** Jaccard vs dREG (logs in [`figures/benchmark_results/1.1/nvidia-geforce-rtx-5080/`](../figures/benchmark_results/1.1/nvidia-geforce-rtx-5080/)).
+The NVIDIA runs above used 16 CPU cores (pydreg 1.1) and the M5 run used its 10. dREG took 72 min on this library on the Titan Xp node. Peak calling runs on the CPU, so the host CPU matters too: the A100's node is slower than the L40S's here (and both ran on shared cluster nodes). Full 1.1 logs are in [`figures/benchmark_results/1.1/`](../figures/benchmark_results/1.1/); archived 1.0 logs (including an NVIDIA RTX 3080) are in [`figures/benchmark_results/1.0/`](../figures/benchmark_results/1.0/).
 
 ## Where the time goes
 
@@ -180,8 +180,8 @@ dropped from 0.9998 to 0.996 Jaccard on NVIDIA and from 0.9997 to 0.995 on
 an M5. The same peaks are found, but their edges shift. Results also start
 to differ between GPU models.
 
-`--tf32` turns it on if you prefer the speed: about 1.5x faster end to end
-on an A100 and an M5, 1.28x on an RTX 5080, and 1.2x on an L40S. It has no
+`--tf32` turns it on if you prefer the speed: about 1.85x faster end to end
+on an A100, 1.55x on an M5, 1.38x on an L40S, and 1.28x on an RTX 5080. It has no
 effect on older GPUs, which don't have TF32. Without `--tf32`, Pascal through
 Ada NVIDIA GPUs (Titan Xp, A100, L40S, RTX 3080) give bitwise-identical
 output; Blackwell (RTX 5080, compute capability 12.0) differs in raw score by
