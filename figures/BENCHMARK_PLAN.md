@@ -189,19 +189,20 @@ For tf32, there is no pass/fail. Expect Jaccard vs dREG around 0.996 and
 
 ## After all runs are in (maintainer)
 
-- Upload run A's outputs to the HF dataset's `pydreg/` folder, or copy them
-  to `figures/benchmark_data/pydreg/` for a local preview, and rerun
-  `plot_walltime.py`, `plot_memory.py` (bounds widened to `2-40 GiB` for 1.1's
-  sub-4 GiB runs), `plot_peak_agreement.py`, and `plot_score_exactness.py`.
-  Any file in `figures/benchmark_data/` overrides HF, so clear out stale ones
-  first.
-- Optionally re-run `figures/gpu_profiling/profile_gpu_all.sh` on the Titan Xp
-  node if refreshing the GPU time-breakdown panels (the SVR kernel itself is
-  unchanged, though VRAM and non-GPU stage times shrank).
-- Update `README.md`'s Performance numbers from run A's medians, update the
-  cross-hardware table in `docs/OPTIMIZATION.md` from B-E, append a
-  `docs/PERF_LOG.md` entry, and update the external technical note.
-- Then cut 1.1.0: version bump, `CHANGELOG.md`, `CITATION.cff`.
+- **Done (2026-12-11):** Run A's outputs were uploaded to the HF dataset's
+  `pydreg/` folder (dataset PR #2), and `plot_walltime.py`, `plot_memory.py`
+  (bounds widened to `2-40 GiB` for 1.1's sub-4 GiB runs), and
+  `plot_peak_agreement.py` were rerun (`plot_score_exactness.py` left as-is
+  for now; 1.1 scores agree with 1.0.0 to within `2.8e-5` vs the plot's
+  `0.0257` scale). (Any file in `figures/benchmark_data/` overrides HF, so
+  clear out stale ones before regenerating locally.)
+- **Done (2026-12-10, PR #44):** Re-ran `figures/gpu_profiling/profile_gpu_all.sh`
+  on the Titan Xp node and redrew `figures/plots/gpu_*.svg`.
+- **Done (2026-12-11):** Updated `README.md`, `docs/METHODS.md`,
+  `docs/OPTIMIZATION.md`, `docs/PERF_LOG.md`, and `figures/hf_data_card.md`
+  to 1.1 numbers. The external technical note still needs updating.
+- **Todo:** Cut 1.1.0: version bump (`pyproject.toml`, `uv.lock`),
+  `CHANGELOG.md`, `CITATION.cff`.
 
 ## Run A: Titan Xp (done 2026-12-10)
 

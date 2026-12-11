@@ -16,7 +16,7 @@ p-values) can't be identical run to run, so there the requirement is
 ## Overall result
 
 On an NVIDIA Titan Xp with 16 CPU cores, across 12 real libraries, pydreg
-runs about **5x faster** than dREG and uses about **5.7x less memory** at
+runs about **6.1x faster** than dREG and uses about **9.6x less memory** at
 its peak:
 
 <p>
@@ -63,7 +63,7 @@ scores them. Nothing overlaps, so the GPU waits through every preparation
 phase. dREG's GPU is idle for a median **22%** of the scoring step. pydreg
 prepares the next batch while the GPU scores the current one (see
 [Keeping the GPU busy](#keeping-the-gpu-busy)), so its GPU is idle for only
-about **4%**. Average GPU utilization is 65-69% for dREG and 94-96% for
+about **4%**. Average GPU utilization is 65-69% for dREG and 95-96% for
 pydreg.
 
 **Each of dREG's GPU operations does very little.** dREG's GPU library
@@ -82,8 +82,8 @@ for dREG, about 110 for pydreg.
 </p>
 
 Counting only the time the GPU is actually working, dREG takes a median
-**5.5x** longer than pydreg for the same work. Counting the idle time too,
-it's **6.8x**. (pydreg 1.0.0 on a Titan Xp.)
+**5.6x** longer than pydreg for the same work. Counting the idle time too,
+it's **6.9x**. (pydreg 1.1 on a Titan Xp.)
 
 pydreg's per-operation figures depend on its batch-size settings
 (`--query-chunk`, `--cupy-sv-chunk`), so treat them as a description of the

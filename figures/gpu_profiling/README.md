@@ -25,7 +25,14 @@ These look similar in a coarse utilization trace (both show "not pegged at
 methodology below is built to tell them apart rather than just confirm "yes,
 utilization differs."
 
-## Findings (2026-08-18; pydreg side re-measured 2026-11-23 on 1.0.0)
+## Findings (2026-08-18; pydreg side re-measured 2026-11-23 on 1.0.0 and refreshed 2026-12-10 on 1.1)
+
+*(2026-12-10 refresh, pydreg 1.1 / `src/` at `019ef1c`, PR #44: the committed
+`figures/plots/gpu_*.svg` panels were redrawn from 1.1 Titan Xp captures paired
+with the same dREG captures — pydreg runs at 95–96% GPU utilization across all
+12 libraries, dREG's total GPU time is a median **6.88x** pydreg's (**5.57x**
+busy-only), and per-operation ratios are **12x** per kernel launch and **941x**
+per H2D memcpy. The detailed 1.0.0 breakdown below still holds qualitatively.)*
 
 Both hypotheses were confirmed, on real hardware, as two separate and
 independently-measured mechanisms -- neither alone explains the whole gap.
