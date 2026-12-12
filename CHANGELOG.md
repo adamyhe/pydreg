@@ -12,7 +12,55 @@ Performance changes are summarized here; the full measurements, including
 approaches that were tried and rejected, are in
 [`docs/PERF_LOG.md`](docs/PERF_LOG.md).
 
-## [Unreleased]
+## [1.1.0] - 2026-12-12
+
+Major performance, memory/VRAM, and dependency-slimdown release. Default peak
+calls remain equivalent to dREG (median 0.99973 Jaccard across 12 libraries),
+while end-to-end runtime improves to a median 6.14x speedup over dREG (was
+5.17x in 1.0) and peak host memory drops to a median 9.64x reduction (was
+5.67x).
+
+### Added
+- Optional `pydreg[sklearn]` extra for the comparison `--backend sklearn` tier
+  (`scikit-learn` is no longer a base runtime dependency).
+- Pure-Python BGZF + Tabix writer (`pydreg._tabix`) and zero-copy streaming
+  `.safetensors.zst` reader (`pydreg._safetensors_io`).
+- `tests/test_numba_guard.py`, `tests/test_tabix.py`, and expanded unit tests
+  covering the new memory, peak-calling, CLI, and I/O paths.
+
+### Changed
+- **Faster peak calling (`stats.pmv_laplace`):** exact `p = 1.0` short-circuit
+  reusing the initial `p_norm` check, hoisted pivoted Cholesky factorization
+  across adaptive QMC rounds, and weight-proportional unbiased tolerances for
+  tiny-weight tail terms — cutting CDF evaluations by ~32% and speeding up peak
+  calling by ~1.5x ([#42](https://github.com/adamyhe/pydreg/pull/42)).
+- **Lower host RSS and GPU VRAM:** zero-copy streaming `.safetensors.zst` load,
+  reusing float64-derived `sq_sv` on GPU (saving an 831 MiB `SV**2` temporary),
+  chunked CuPy `SV` upload with a single reused `cross` workspace, releasing
+  the 1.62 GiB host float64 `SV` weights right after GPU smoke-test validation,
+  freeing GPU memory pools before forking peak-calling workers, binary-search
+  deduplication in `find_gap_infp`, and single-pass `float32` tile summing with
+  50x smaller strided deduplication masks in `infp` ([#42](https://github.com/adamyhe/pydreg/pull/42)).
+- **Faster output writing & CLI startup:** concurrent threaded `.bed.gz` +
+  `.tbi` and `.bw` output writes without temp BED files or cross-process
+  pickling, plus lazy imports in `pydreg.cli` (`pydreg --help` ~66 ms vs ~1.1 s)
+  ([#42](https://github.com/adamyhe/pydreg/pull/42)).
+- **Lighter runtime install:** dropped `pysam`, `safetensors`, `statsmodels`,
+  and base `scikit-learn` from runtime dependencies; skipped `zstandard` on
+  Python 3.14+ (uses stdlib `compression.zstd`); trimmed `pydreg[gpu]` to
+  `cuda-toolkit[cublas,cudart,nvrtc]==12.*` (~1.54 GB smaller than
+  `cupy-cuda12x[ctk]`) ([#42](https://github.com/adamyhe/pydreg/pull/42)).
+- **1.1 re-benchmark & docs refresh:** re-benchmarked all 12 libraries on Titan
+  Xp (median 6.14x speedup, 9.64x peak RSS reduction, 0.99973 Jaccard vs dREG;
+  refreshed GPU profiling at 95–96% utilization, 6.88x total / 5.57x busy-only)
+  plus `Jurkat_ChROseq_1` across L40S, RTX 5080, A100, Titan Xp, and Apple M5
+  (`figures/benchmark_results/1.1/`), updated the published Hugging Face
+  reference (`adamyhe/pydreg-supporting-data`), redrew `walltime.svg`,
+  `memory.svg`, `peak_agreement.svg`, and `gpu_*.svg`, and updated `README.md`
+  and `docs/` ([#44](https://github.com/adamyhe/pydreg/pull/44),
+  [#45](https://github.com/adamyhe/pydreg/pull/45),
+  [#46](https://github.com/adamyhe/pydreg/pull/46),
+  [#47](https://github.com/adamyhe/pydreg/pull/47)).
 
 ### Fixed
 - pydreg no longer aborts with `Numba workqueue threading layer is
@@ -24,11 +72,8 @@ approaches that were tried and rejected, are in
   doesn't allow that. The informative-position case was new since 1.0.1 and
   crashed every run there; the scoring case dates from earlier and affected
   CPU-only runs. Under workqueue those kernel calls now take turns. With TBB
-  or OpenMP nothing changes. Output is identical either way.
-
-### Added
-- `tests/test_numba_guard.py`, which forces numba's workqueue layer in a
-  subprocess and runs both overlapping code paths.
+  or OpenMP nothing changes. Output is identical either way
+  ([#43](https://github.com/adamyhe/pydreg/pull/43)).
 
 ## [1.0.1] - 2026-12-09
 

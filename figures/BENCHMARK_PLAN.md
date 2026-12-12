@@ -201,8 +201,8 @@ For tf32, there is no pass/fail. Expect Jaccard vs dREG around 0.996 and
 - **Done (2026-12-11):** Updated `README.md`, `docs/METHODS.md`,
   `docs/OPTIMIZATION.md`, `docs/PERF_LOG.md`, and `figures/hf_data_card.md`
   to 1.1 numbers. The external technical note still needs updating.
-- **Todo:** Cut 1.1.0: version bump (`pyproject.toml`, `uv.lock`),
-  `CHANGELOG.md`, `CITATION.cff`.
+- **Done (2026-12-12):** Cut 1.1.0: version bump (`pyproject.toml`,
+  `uv.lock`), `CHANGELOG.md`, `CITATION.cff`.
 
 ## Run A: Titan Xp (done 2026-12-10)
 
