@@ -12,14 +12,14 @@ Given a pair of strand-specific bigWig files, pydreg scores every informative ge
 
 ## Performance
 
-pydreg is substantially faster and less memory demanding than dREG. On an NVIDIA Titan Xp and 16 CPU cores, across 12 real PRO-seq/GRO-seq/ChRO-seq libraries we see a median 5.17x walltime speedup (range 4.88x-5.38x) and a median 5.67x reduction in peak RSS (range 3.89x-6.89x):
+pydreg is substantially faster and less memory demanding than dREG. On an NVIDIA Titan Xp and 16 CPU cores, across 12 real PRO-seq/GRO-seq/ChRO-seq libraries we see a median 6.14x walltime speedup (range 5.77x-6.44x) and a median 9.64x reduction in peak RSS (range 6.32x-10.62x):
 
 <p>
   <img src="https://raw.githubusercontent.com/adamyhe/pydreg/main/figures/plots/walltime.svg" alt="dREG versus pydreg walltime" width="45%">
   <img src="https://raw.githubusercontent.com/adamyhe/pydreg/main/figures/plots/memory.svg" alt="dREG versus pydreg peak RSS" width="45%">
 </p>
 
-Peak calls from pydreg agree with official dREG peak calls at a median 0.99967 Jaccard index (range 0.99840-0.99991) across the same 12 libraries.
+Peak calls from pydreg agree with official dREG peak calls at a median 0.99973 Jaccard index (range 0.99841-0.99994) across the same 12 libraries.
 
 Timings on other NVIDIA GPUs and Apple Silicon, with and without `--tf32`, are in [`docs/OPTIMIZATION.md`](docs/OPTIMIZATION.md#other-hardware).
 

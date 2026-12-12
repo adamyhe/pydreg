@@ -8,7 +8,7 @@ It uses dREG's pretrained models and reproduces its recommended
 peak-calling pipeline (`run_dREG.R`) step by step. It doesn't change the
 method and can't train new models. Across 12 real
 PRO-seq/GRO-seq/ChRO-seq libraries, the peaks it calls agree with dREG's
-at a **median Jaccard index of 0.99967** (range 0.99840-0.99991). The
+at a **median Jaccard index of 0.99973** (range 0.99841-0.99994). The
 Jaccard index is the size of the overlap between the two peak sets divided
 by the size of their union, so 1.0 would be identical. The small remaining
 difference is what you'd expect from the random sampling in the p-value

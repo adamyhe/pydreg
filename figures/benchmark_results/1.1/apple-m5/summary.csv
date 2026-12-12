@@ -1,0 +1,3 @@
+library,backend,pass,max_abs_score_diff,only_in_one_frac,jaccard_vs_dreg,published_jaccard_vs_dreg,jaccard_vs_published_pydreg,wall_s,scoring_s,peak_rss_gib
+Jurkat_ChROseq_1,mlx,yes,0.0002500611590221524,6.998578470554811e-05,0.999598,0.999793,0.999735,1619.24,877.0,3.634307861328125
+Jurkat_ChROseq_1,mlx-tf32,n/a,0.0036524534225463867,0.001519359501176517,0.99476,0.999793,0.994706,1046.63,546.67,3.6457061767578125

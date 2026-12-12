@@ -18,33 +18,33 @@ text { font-family: DejaVu Sans, Helvetica, Arial, sans-serif; fill: #202124; }
 <rect x="150" y="75" width="110" height="445" class="plot"/>
 <line x1="150" y1="520.0" x2="260" y2="520.0" class="grid"/>
 <text x="140" y="528.0" class="tick" text-anchor="end">0.9979</text>
-<line x1="150" y1="408.8" x2="260" y2="408.8" class="grid"/>
-<text x="140" y="416.8" class="tick" text-anchor="end">0.9984</text>
+<line x1="150" y1="408.7" x2="260" y2="408.7" class="grid"/>
+<text x="140" y="416.7" class="tick" text-anchor="end">0.9984</text>
 <line x1="150" y1="297.5" x2="260" y2="297.5" class="grid"/>
-<text x="140" y="305.5" class="tick" text-anchor="end">0.9989</text>
-<line x1="150" y1="186.2" x2="260" y2="186.2" class="grid"/>
-<text x="140" y="194.2" class="tick" text-anchor="end">0.9995</text>
+<text x="140" y="305.5" class="tick" text-anchor="end">0.9990</text>
+<line x1="150" y1="186.3" x2="260" y2="186.3" class="grid"/>
+<text x="140" y="194.3" class="tick" text-anchor="end">0.9995</text>
 <line x1="150" y1="75.0" x2="260" y2="75.0" class="grid"/>
 <text x="140" y="83.0" class="tick" text-anchor="end">1.0000</text>
 <line x1="150" y1="75.0" x2="260" y2="75.0" class="ref"/>
-<line x1="205.0" y1="161.3" x2="205.0" y2="157.0" class="stem"/>
-<line x1="205.0" y1="126.3" x2="205.0" y2="94.0" class="stem"/>
-<line x1="185.0" y1="161.3" x2="225.0" y2="161.3" class="stem"/>
-<line x1="185.0" y1="94.0" x2="225.0" y2="94.0" class="stem"/>
-<rect x="165.0" y="126.3" width="80.0" height="30.7" fill="#dce9f8" stroke="#174a6e" stroke-width="1.5"/>
-<line x1="165.0" y1="144.7" x2="245.0" y2="144.7" stroke="#174a6e" stroke-width="2"/>
-<circle cx="181.0" cy="414.2" r="7" class="mark"><title>G6: 0.998397</title></circle>
-<circle cx="193.0" cy="413.4" r="7" class="mark"><title>G7: 0.998401</title></circle>
-<circle cx="229.0" cy="161.3" r="7" class="mark"><title>K562_groseq: 0.999592</title></circle>
-<circle cx="193.0" cy="155.6" r="7" class="mark"><title>GM12878_groseq: 0.999619</title></circle>
-<circle cx="181.0" cy="154.4" r="7" class="mark"><title>Jurkat_leChROseq: 0.999625</title></circle>
-<circle cx="229.0" cy="147.4" r="7" class="mark"><title>G5: 0.999658</title></circle>
-<circle cx="181.0" cy="142.1" r="7" class="mark"><title>G1: 0.999683</title></circle>
-<circle cx="205.0" cy="131.7" r="7" class="mark"><title>G3: 0.999732</title></circle>
-<circle cx="193.0" cy="128.7" r="7" class="mark"><title>Jurkat_ChROseq: 0.999746</title></circle>
-<circle cx="181.0" cy="119.0" r="7" class="mark"><title>Jurkat_PROseq: 0.999792</title></circle>
-<circle cx="181.0" cy="118.8" r="7" class="mark"><title>Jurkat_ChROseq_1: 0.999793</title></circle>
-<circle cx="193.0" cy="94.0" r="7" class="mark"><title>Jurkat_ChROseq_2: 0.999910</title></circle>
+<line x1="205.0" y1="153.7" x2="205.0" y2="153.4" class="stem"/>
+<line x1="205.0" y1="121.6" x2="205.0" y2="88.2" class="stem"/>
+<line x1="185.0" y1="153.7" x2="225.0" y2="153.7" class="stem"/>
+<line x1="185.0" y1="88.2" x2="225.0" y2="88.2" class="stem"/>
+<rect x="165.0" y="121.6" width="80.0" height="31.8" fill="#dce9f8" stroke="#174a6e" stroke-width="1.5"/>
+<line x1="165.0" y1="133.1" x2="245.0" y2="133.1" stroke="#174a6e" stroke-width="2"/>
+<circle cx="193.0" cy="413.6" r="7" class="mark"><title>G7: 0.998408</title></circle>
+<circle cx="181.0" cy="408.1" r="7" class="mark"><title>G6: 0.998434</title></circle>
+<circle cx="193.0" cy="153.7" r="7" class="mark"><title>GM12878_groseq: 0.999630</title></circle>
+<circle cx="181.0" cy="153.3" r="7" class="mark"><title>Jurkat_leChROseq: 0.999632</title></circle>
+<circle cx="181.0" cy="145.0" r="7" class="mark"><title>G1: 0.999671</title></circle>
+<circle cx="229.0" cy="134.6" r="7" class="mark"><title>G5: 0.999720</title></circle>
+<circle cx="205.0" cy="131.6" r="7" class="mark"><title>G3: 0.999734</title></circle>
+<circle cx="229.0" cy="128.8" r="7" class="mark"><title>K562_groseq: 0.999747</title></circle>
+<circle cx="181.0" cy="122.4" r="7" class="mark"><title>Jurkat_PROseq: 0.999777</title></circle>
+<circle cx="181.0" cy="119.0" r="7" class="mark"><title>Jurkat_ChROseq_1: 0.999793</title></circle>
+<circle cx="193.0" cy="115.6" r="7" class="mark"><title>Jurkat_ChROseq: 0.999809</title></circle>
+<circle cx="193.0" cy="88.2" r="7" class="mark"><title>Jurkat_ChROseq_2: 0.999938</title></circle>
 <text x="30" y="297.5" class="axis" text-anchor="middle" transform="rotate(-90 30 297.5)">Jaccard index</text>
 <text x="205.0" y="575" class="axis" text-anchor="middle">pydreg/dREG</text>
 <text x="10" y="60" class="note" text-anchor="start">n=12 median=0.9997</text>
