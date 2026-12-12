@@ -189,13 +189,12 @@ For tf32, there is no pass/fail. Expect Jaccard vs dREG around 0.996 and
 
 ## After all runs are in (maintainer)
 
-- **Done (2026-12-11):** Run A's outputs were uploaded to the HF dataset's
+- **Done (2026-12-11/12):** Run A's outputs were uploaded to the HF dataset's
   `pydreg/` folder (dataset PR #2), and `plot_walltime.py`, `plot_memory.py`
-  (bounds widened to `2-40 GiB` for 1.1's sub-4 GiB runs), and
-  `plot_peak_agreement.py` were rerun (`plot_score_exactness.py` left as-is
-  for now; 1.1 scores agree with 1.0.0 to within `2.8e-5` vs the plot's
-  `0.0257` scale). (Any file in `figures/benchmark_data/` overrides HF, so
-  clear out stale ones before regenerating locally.)
+  (bounds widened to `2-40 GiB` for 1.1's sub-4 GiB runs),
+  `plot_peak_agreement.py`, and `plot_score_exactness.py` were rerun.
+  (Any file in `figures/benchmark_data/` overrides HF, so clear out stale ones
+  before regenerating locally.)
 - **Done (2026-12-10, PR #44):** Re-ran `figures/gpu_profiling/profile_gpu_all.sh`
   on the Titan Xp node and redrew `figures/plots/gpu_*.svg`.
 - **Done (2026-12-11):** Updated `README.md`, `docs/METHODS.md`,
