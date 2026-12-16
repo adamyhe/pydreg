@@ -1,16 +1,30 @@
 Bootstrap: docker
-From: nvidia/cuda:12.6.3-runtime-ubuntu24.04
+From: python:3.12-slim
+
+%environment
+    export HF_HOME=/opt/pydreg/hf_cache
 
 %post
-    apt-get update && apt-get install -y --no-install-recommends python3 python3-pip && \
+    apt-get update && apt-get install -y --no-install-recommends libgomp1 && \
         rm -rf /var/lib/apt/lists/*
-    pip3 install --no-cache-dir --break-system-packages pydreg[gpu]
+    pip install --no-cache-dir "pydreg[gpu]"
+    HF_HOME=/opt/pydreg/hf_cache python -c \
+        "from huggingface_hub import hf_hub_download; \
+         from pydreg.models import HF_REPO_ID, HF_MODEL_FILENAME, HF_RF_MODEL_FILENAME; \
+         hf_hub_download(HF_REPO_ID, HF_MODEL_FILENAME); \
+         hf_hub_download(HF_REPO_ID, HF_RF_MODEL_FILENAME)"
+    chmod -R a+rX /opt/pydreg/hf_cache
 
 %runscript
     exec pydreg "$@"
 
 %test
     pydreg --help
+    python -c \
+        "from huggingface_hub import try_to_load_from_cache; \
+         from pydreg.models import HF_REPO_ID, HF_MODEL_FILENAME, HF_RF_MODEL_FILENAME; \
+         assert isinstance(try_to_load_from_cache(HF_REPO_ID, HF_MODEL_FILENAME), str); \
+         assert isinstance(try_to_load_from_cache(HF_REPO_ID, HF_RF_MODEL_FILENAME), str)"
 
 %labels
     Author Adam Youlin He

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SLURM submission script for the pydreg gateway on Bridges-2 (PSC).
 # Intended to be called by Airavata (or manually) with:
-#   sbatch submit_pydreg.sh <plus.bw> <minus.bw> <out_prefix>
+#   sbatch submit_pydreg.sh <plus.bw> <minus.bw> <out_prefix> [extra pydreg args...]
 #
 # Build the container once:
 #   apptainer build pydreg.sif pydreg.def
@@ -26,7 +26,15 @@ CORES="${SLURM_CPUS_PER_TASK:-16}"
 
 PYDREG_SIF="${PYDREG_SIF:-./pydreg.sif}"
 
+BIND_DIRS="$(dirname "$PLUS_BW")"
+for dir in "$(dirname "$MINUS_BW")" "$(dirname "$OUT_PREFIX")"; do
+    case ",$BIND_DIRS," in
+        *,"$dir",*) ;;
+        *) BIND_DIRS="$BIND_DIRS,$dir" ;;
+    esac
+done
+
 apptainer exec --nv \
-    --bind "$(dirname "$PLUS_BW"),$(dirname "$OUT_PREFIX")" \
+    --bind "$BIND_DIRS" \
     "$PYDREG_SIF" \
-    pydreg "$PLUS_BW" "$MINUS_BW" "$OUT_PREFIX" --cores "$CORES" --verbose
+    pydreg "$PLUS_BW" "$MINUS_BW" "$OUT_PREFIX" --cores "$CORES" --verbose "${@:4}"
