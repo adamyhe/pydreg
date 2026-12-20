@@ -1,5 +1,5 @@
 version = 1
-revision = 5
+revision = 3
 requires-python = ">=3.11"
 resolution-markers = [
     "python_full_version >= '3.12'",
@@ -186,13 +186,13 @@ wheels = [
 
 [package.optional-dependencies]
 cublas = [
-    { name = "nvidia-cublas-cu12", marker = "platform_machine == 'aarch64' or platform_machine == 'x86_64'" },
+    { name = "nvidia-cublas-cu12", marker = "(platform_machine == 'aarch64' and sys_platform == 'linux') or (platform_machine == 'x86_64' and sys_platform == 'linux') or (platform_machine == 'AMD64' and sys_platform == 'win32')" },
 ]
 cudart = [
-    { name = "nvidia-cuda-runtime-cu12", marker = "platform_machine == 'aarch64' or platform_machine == 'x86_64'" },
+    { name = "nvidia-cuda-runtime-cu12", marker = "(platform_machine == 'aarch64' and sys_platform == 'linux') or (platform_machine == 'x86_64' and sys_platform == 'linux') or (platform_machine == 'AMD64' and sys_platform == 'win32')" },
 ]
 nvrtc = [
-    { name = "nvidia-cuda-nvrtc-cu12", marker = "platform_machine == 'aarch64' or platform_machine == 'x86_64'" },
+    { name = "nvidia-cuda-nvrtc-cu12", marker = "(platform_machine == 'aarch64' and sys_platform == 'linux') or (platform_machine == 'x86_64' and sys_platform == 'linux') or (platform_machine == 'AMD64' and sys_platform == 'win32')" },
 ]
 
 [[package]]
@@ -364,6 +364,19 @@ wheels = [
 ]
 
 [[package]]
+name = "kernelexplain"
+version = "0.1.1"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "numba" },
+    { name = "numpy" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/de/bf/103784e96755fa83411a21211052d883765a522908c25270cda8e05abebd/kernelexplain-0.1.1.tar.gz", hash = "sha256:24960b401b65674a3b2a582cff2ded023f5e9a69dad2f03ae3eaca6c22d0c8a2", size = 66581, upload-time = "2026-12-20T22:37:24.326Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/b9/4e/64df5557d4f4aa2c1296291a29320aa5731886ccb45bdf92c2392472c701/kernelexplain-0.1.1-py3-none-any.whl", hash = "sha256:1f7b1ff4eedfcb533cc0a4cc34bbe02a46754d047d5a9625165123f127a32e41", size = 56278, upload-time = "2026-12-20T22:37:23.211Z" },
+]
+
+[[package]]
 name = "llvmlite"
 version = "0.46.0"
 source = { registry = "https://pypi.org/simple" }
@@ -392,7 +405,7 @@ name = "mlx"
 version = "0.32.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "mlx-metal" },
+    { name = "mlx-metal", marker = "sys_platform == 'darwin'" },
 ]
 wheels = [
     { url = "https://files.pythonhosted.org/packages/3e/c7/cb62301b01dbccd66b256cab0c98fc29e7533dd76aa599fe44c1bb1f4168/mlx-0.32.0-cp311-cp311-macosx_14_0_arm64.whl", hash = "sha256:72c605368d145c756877057d7e3c54f169c9899fe1f83232bfb3a6342561e234", size = 562792, upload-time = "2026-07-07T17:55:35.24Z" },
@@ -655,6 +668,9 @@ dependencies = [
 ]
 
 [package.optional-dependencies]
+explain = [
+    { name = "kernelexplain" },
+]
 gpu = [
     { name = "cuda-toolkit", extra = ["cublas", "cudart", "nvrtc"], marker = "platform_machine in 'x86_64 aarch64' and sys_platform == 'linux'" },
     { name = "cupy-cuda12x", marker = "platform_machine in 'x86_64 aarch64' and sys_platform == 'linux'" },
@@ -668,6 +684,7 @@ sklearn = [
 
 [package.dev-dependencies]
 dev = [
+    { name = "kernelexplain" },
     { name = "pysam" },
     { name = "pytest" },
     { name = "pytest-cov" },
@@ -681,6 +698,7 @@ requires-dist = [
     { name = "cupy-cuda12x", marker = "platform_machine in 'x86_64 aarch64' and sys_platform == 'linux' and extra == 'gpu'", specifier = ">=13.0" },
     { name = "figwig", specifier = ">=0.1" },
     { name = "huggingface-hub", specifier = ">=0.24" },
+    { name = "kernelexplain", marker = "extra == 'explain'", specifier = ">=0.1.1" },
     { name = "mlx", marker = "platform_machine == 'arm64' and sys_platform == 'darwin' and extra == 'mlx'", specifier = ">=0.20" },
     { name = "numba", specifier = ">=0.64.0" },
     { name = "numpy", specifier = ">=1.26" },
@@ -691,10 +709,11 @@ requires-dist = [
     { name = "tqdm", specifier = ">=4.68.4" },
     { name = "zstandard", marker = "python_full_version < '3.14'", specifier = ">=0.22" },
 ]
-provides-extras = ["gpu", "mlx", "sklearn"]
+provides-extras = ["gpu", "mlx", "sklearn", "explain"]
 
 [package.metadata.requires-dev]
 dev = [
+    { name = "kernelexplain", specifier = ">=0.1.1" },
     { name = "pysam", specifier = ">=0.22" },
     { name = "pytest", specifier = ">=8.0" },
     { name = "pytest-cov", specifier = ">=7.1.0" },
@@ -927,7 +946,7 @@ resolution-markers = [
     "python_full_version < '3.12'",
 ]
 dependencies = [
-    { name = "numpy" },
+    { name = "numpy", marker = "python_full_version < '3.12'" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/7a/97/5a3609c4f8d58b039179648e62dd220f89864f56f7357f5d4f45c29eb2cc/scipy-1.17.1.tar.gz", hash = "sha256:95d8e012d8cb8816c226aef832200b1d45109ed4464303e997c5b13122b297c0", size = 30573822, upload-time = "2026-02-23T00:26:24.851Z" }
 wheels = [
@@ -1001,7 +1020,7 @@ resolution-markers = [
     "python_full_version >= '3.12'",
 ]
 dependencies = [
-    { name = "numpy" },
+    { name = "numpy", marker = "python_full_version >= '3.12'" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/a7/25/c2700dfaf6442b4effaa91af24ebce5dc9d31bb4a69706313aae70d72cd0/scipy-1.18.0.tar.gz", hash = "sha256:67b2ad2ad54c72ca6d04975a9b2df8c3638c34ddd5b28738e94fc2b57929d378", size = 30774447, upload-time = "2026-06-19T15:01:43.456Z" }
 wheels = [

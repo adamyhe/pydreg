@@ -4,6 +4,8 @@ selection and pv/smoothing overrides."""
 
 import argparse
 import logging
+import os
+import sys
 
 # Mirrors stats.PMV_LAPLACE_FAST_TAIL_TOL so `pydreg --help` doesn't have to
 # import scipy/numba/pandas just to format the help text. Tested for exact
@@ -12,9 +14,9 @@ _DEFAULT_PMV_LAPLACE_TAIL_TOL = 1e-6
 
 
 def __getattr__(name):
-    """Lazily expose `pipeline` and `stats` on the module so `pydreg --help`
-    stays fast (~20 ms vs ~1 s) while preserving attribute access such as
-    `monkeypatch.setattr(cli.pipeline, ...)`."""
+    """Lazily expose `pipeline`, `stats`, and `explain` on the module so
+    `pydreg --help` stays fast (~20 ms vs ~1 s) while preserving attribute
+    access such as `monkeypatch.setattr(cli.pipeline, ...)`."""
     if name == "pipeline":
         from . import pipeline
 
@@ -25,11 +27,166 @@ def __getattr__(name):
 
         globals()["stats"] = stats
         return stats
+    if name == "explain":
+        from . import explain
+
+        globals()["explain"] = explain
+        return explain
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
+def _explain_main(argv=None):
+    parser = argparse.ArgumentParser(
+        prog="pydreg explain",
+        description="Exact feature attribution and attribution bigWigs for dREG loci",
+    )
+    parser.add_argument("plus_bw", help="PRO-seq/GRO-seq plus-strand bigWig")
+    parser.add_argument("minus_bw", help="PRO-seq/GRO-seq minus-strand bigWig")
+    parser.add_argument(
+        "loci_bed",
+        help="BED / .bed.gz file of peaks or genomic loci to explain "
+        "(auto-uses column 6 center for *.dREG.peak.full.bed.gz, else midpoint)",
+    )
+    parser.add_argument("out_prefix", help="output file prefix")
+    parser.add_argument(
+        "--method",
+        choices=["ig", "deeplift"],
+        default="ig",
+        help="attribution method in Stage-A feature space (default: ig)",
+    )
+    parser.add_argument(
+        "--baseline",
+        choices=["zero-signal", "mean"],
+        default="zero-signal",
+        help="attribution baseline: 'zero-signal' (0.01 everywhere, exact "
+        "silent-genome Stage-A vector) or 'mean' (support-vector mean)",
+    )
+    parser.add_argument(
+        "--aggregate",
+        choices=["sum", "mean"],
+        default="sum",
+        help="how to combine overlapping loci when projecting to bigWig "
+        "(default: sum, preserving exact global completeness)",
+    )
+    parser.add_argument(
+        "--max-window-size",
+        type=int,
+        default=None,
+        help="optional maximum zoom bin width (bp) to include in projected "
+        "bigWigs; omitted includes all zooms for exact completeness",
+    )
+    parser.add_argument(
+        "--step",
+        type=int,
+        default=None,
+        help="optional bp stride to tile query centers across BED intervals; "
+        "omitted explains one center per BED row",
+    )
+    parser.add_argument(
+        "--save-features",
+        action="store_true",
+        help="also save per-locus (N, 360) Stage-A attributions to "
+        "{out_prefix}.dREG.attr.npz (by default only bigWigs are written)",
+    )
+    parser.add_argument(
+        "--backend",
+        choices=["auto", "cupy", "cpu", "numpy"],
+        default="auto",
+        help="attribution backend; 'auto' uses cupy when CUDA is available, "
+        "otherwise parallel Numba cpu",
+    )
+    parser.add_argument(
+        "--float64",
+        action="store_true",
+        help="use full float64 precision on the cupy GPU backend instead of "
+        "mixed float32/float64 (CPU always runs in float64)",
+    )
+    parser.add_argument(
+        "--tf32",
+        action="store_true",
+        help="enable TF32 matmuls on the cupy GPU backend (off by default)",
+    )
+    parser.add_argument(
+        "--svr-model",
+        default=None,
+        help="local SVR scorer model file (.safetensors or .safetensors.zst); "
+        "omitted uses the pretrained Hugging Face weight",
+    )
+    parser.add_argument(
+        "--query-chunk",
+        type=int,
+        default=None,
+        help="loci explained per batch (default: 1024)",
+    )
+    parser.add_argument(
+        "--cupy-sv-chunk",
+        type=int,
+        default=None,
+        help="support vectors per CuPy GPU chunk (default: 16384)",
+    )
+    parser.add_argument(
+        "-p",
+        "--cores",
+        type=int,
+        default=1,
+        help="CPU cores for numba, BLAS, and bigWig I/O",
+    )
+    parser.add_argument(
+        "--skip-input-check",
+        action="store_true",
+        help="skip dREG's bigWig input check",
+    )
+    parser.add_argument("-v", "--verbose", action="store_true")
+    parser.add_argument(
+        "--no-progress",
+        action="store_true",
+        help="disable tqdm progress bars",
+    )
+    args = parser.parse_args(argv)
+
+    logging.basicConfig(
+        level=logging.INFO if args.verbose else logging.WARNING,
+        format="%(asctime)s %(levelname)s %(message)s",
+    )
+
+    explain_mod = globals().get("explain")
+    if explain_mod is None:
+        explain_mod = __getattr__("explain")
+
+    backend_name = None if args.backend == "auto" else args.backend
+    explain_mod.run_explain(
+        args.plus_bw,
+        args.minus_bw,
+        args.loci_bed,
+        args.out_prefix,
+        method=args.method,
+        baseline=args.baseline,
+        aggregate=args.aggregate,
+        max_window_size=args.max_window_size,
+        step=args.step,
+        save_features=args.save_features,
+        backend_name=backend_name,
+        float64=args.float64,
+        svr_model_path=args.svr_model,
+        query_chunk=args.query_chunk,
+        cupy_sv_chunk=args.cupy_sv_chunk,
+        tf32=args.tf32,
+        cores=args.cores,
+        check_input=not args.skip_input_check,
+        progress=not args.no_progress,
+    )
+
+
 def main(argv=None):
-    parser = argparse.ArgumentParser(prog="pydreg", description="dREG peak calling")
+    raw_argv = sys.argv[1:] if argv is None else list(argv)
+    if raw_argv and raw_argv[0] == "explain" and not os.path.isfile(raw_argv[0]):
+        return _explain_main(raw_argv[1:])
+
+    parser = argparse.ArgumentParser(
+        prog="pydreg",
+        description="dREG peak calling",
+        epilog="Run 'pydreg explain --help' for feature attribution of peaks or genomic loci.",
+    )
     parser.add_argument("plus_bw", help="PRO-seq/GRO-seq plus-strand bigWig")
     parser.add_argument("minus_bw", help="PRO-seq/GRO-seq minus-strand bigWig")
     parser.add_argument("out_prefix", help="output file prefix")
@@ -177,6 +334,57 @@ def main(argv=None):
         "and negative values, or looks region-mapped rather than "
         "3'-point-mapped",
     )
+    parser.add_argument(
+        "--explain-peaks",
+        action="store_true",
+        help="after peak calling, compute exact feature attributions for all "
+        "called significant peaks (requires `pydreg[explain]`) and write "
+        "{out_prefix}.dREG.attr.plus.bw and {out_prefix}.dREG.attr.minus.bw",
+    )
+    parser.add_argument(
+        "--explain-method",
+        choices=["ig", "deeplift"],
+        default="ig",
+        help="attribution method when --explain-peaks is set (default: ig)",
+    )
+    parser.add_argument(
+        "--explain-baseline",
+        choices=["zero-signal", "mean"],
+        default="zero-signal",
+        help="attribution baseline when --explain-peaks is set (default: zero-signal)",
+    )
+    parser.add_argument(
+        "--explain-aggregate",
+        choices=["sum", "mean"],
+        default="sum",
+        help="overlap aggregation for attribution bigWigs when --explain-peaks "
+        "is set (default: sum)",
+    )
+    parser.add_argument(
+        "--explain-max-window-size",
+        type=int,
+        default=None,
+        help="optional maximum zoom bin width (bp) for attribution bigWigs "
+        "when --explain-peaks is set",
+    )
+    parser.add_argument(
+        "--explain-save-features",
+        action="store_true",
+        help="also save per-peak (N, 360) Stage-A attributions to "
+        "{out_prefix}.dREG.attr.npz when --explain-peaks is set",
+    )
+    parser.add_argument(
+        "--explain-backend",
+        choices=["auto", "cupy", "cpu", "numpy"],
+        default=None,
+        help="override backend for --explain-peaks (defaults to --backend; "
+        "use --explain-backend cpu if running peak calling with --backend mlx)",
+    )
+    parser.add_argument(
+        "--explain-float64",
+        action="store_true",
+        help="use full float64 precision on CuPy GPU for --explain-peaks",
+    )
     parser.add_argument("-v", "--verbose", action="store_true")
     parser.add_argument(
         "--no-progress",
@@ -203,6 +411,7 @@ def main(argv=None):
         pipeline_mod = __getattr__("pipeline")
 
     backend_name = None if args.backend == "auto" else args.backend
+    explain_backend = args.explain_backend
     pipeline_mod.run(
         args.plus_bw,
         args.minus_bw,
@@ -225,6 +434,14 @@ def main(argv=None):
         seed=args.seed,
         check_input=not args.skip_input_check,
         progress=not args.no_progress,
+        explain_peaks=args.explain_peaks,
+        explain_method=args.explain_method,
+        explain_baseline=args.explain_baseline,
+        explain_aggregate=args.explain_aggregate,
+        explain_max_window_size=args.explain_max_window_size,
+        explain_save_features=args.explain_save_features,
+        explain_backend=explain_backend,
+        explain_float64=args.explain_float64,
     )
 
 

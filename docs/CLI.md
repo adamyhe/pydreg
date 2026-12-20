@@ -42,6 +42,7 @@ Most people only need these.
 | `--svr-model PATH` | download | Use a local SVR scoring model (`.safetensors` or `.safetensors.zst`) instead of downloading the pretrained one. |
 | `--rf-model PATH` | download | Use a local random-forest peak-splitting model instead of downloading the pretrained one. |
 | `--skip-input-check` | off | Skip the bigWig sanity check described above. |
+| `--explain-peaks` | off | After peak calling, compute exact feature attributions for all called significant peaks (requires `pip install 'pydreg[explain]'`) and write `{out_prefix}.dREG.attr.plus.bw` and `{out_prefix}.dREG.attr.minus.bw`. Supports `--explain-method {ig,deeplift}`, `--explain-baseline {zero-signal,mean}`, `--explain-aggregate {sum,mean}`, `--explain-max-window-size N`, `--explain-save-features`, `--explain-backend {auto,cupy,cpu,numpy}`, and `--explain-float64`. |
 
 ## Tuning options
 
@@ -128,3 +129,48 @@ result = pipeline.run(
 Pass `write_outputs=False` to get the results back as DataFrames without
 writing any files. `svr_model_path=` and `rf_model_path=` correspond to
 `--svr-model` and `--rf-model`.
+
+## Feature attribution (`pydreg explain`)
+
+Requires the optional `[explain]` extra (`pip install 'pydreg[explain]'`, which
+installs [`kernelexplain`](https://pypi.org/project/kernelexplain/)).
+
+```bash
+pydreg explain plus.bw minus.bw peaks.dREG.peak.full.bed.gz out_prefix [options]
+```
+
+`loci_bed` can be a `{prefix}.dREG.peak.full.bed.gz` file (its column-6 peak
+center is used automatically), any standard BED3/BED4/BED6 file (uses the
+interval midpoint), or a region BED tiled with `--step N`.
+
+| flag | default | what it does |
+|---|---|---|
+| `--method {ig,deeplift}` | `ig` | Exact closed-form attribution method in Stage-A feature space (`ig` = RBF Integrated Gradients via `erfcx`; `deeplift` = distance-space DeepLIFT). |
+| `--baseline {zero-signal,mean}` | `zero-signal` | Attribution baseline. `zero-signal` uses `0.01` across all 360 bins (the exact output of dREG's logistic transform on zero reads). `mean` uses the support-vector mean. |
+| `--aggregate {sum,mean}` | `sum` | How overlapping loci combine in the projected bigWig tracks (`sum` preserves exact global completeness). |
+| `--max-window-size N` | all zooms | Optional cap (in bp) on zoom bin widths projected into the bigWig tracks (e.g., `500` to view only local fine-scale bins). |
+| `--step N` | unset | Tile query centers every `N` bp across each interval in `loci_bed` instead of explaining one center per row. |
+| `--save-features` | off | Also save raw `(N, 360)` per-locus Stage-A attributions to `{out_prefix}.dREG.attr.npz`. By default only bigWigs are written. |
+| `--backend {auto,cupy,cpu,numpy}` | `auto` | Uses `cupy` (mixed `float32`/`float64` GPU) when CUDA is available, else parallel Numba `cpu` (`float64`). |
+| `--float64` | off | Run `cupy` in full `float64` instead of mixed `float32`/`float64`. |
+| `--tf32` | off | Enable TF32 matmuls on `cupy`. |
+| `-p`, `--cores N` | `1` | CPU threads for Numba, BLAS, and bigWig I/O. |
+
+By default, `pydreg explain` writes `{out_prefix}.dREG.attr.plus.bw` and
+`{out_prefix}.dREG.attr.minus.bw` (per-base-pair attribution density). When
+`--save-features` is set, it also writes `{out_prefix}.dREG.attr.npz`.
+
+From Python:
+
+```python
+from pydreg import explain
+
+res = explain.run_explain(
+    "plus.bw",
+    "minus.bw",
+    "out.dREG.peak.full.bed.gz",
+    "out_prefix",
+    cores=8,
+)
+# res["attributions"]: (N, 360) exact Stage-A attributions
+```
