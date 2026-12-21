@@ -21,6 +21,9 @@ dREG scores (`pydreg explain` and `--explain-peaks`), powered by
 unchanged.
 
 ### Added
+- **Python 3.15 support:** added Python 3.15 classifier and CI test coverage
+  (upgraded locked dependencies including `numba 0.68.1`, `scipy 1.18.1`,
+  `pandas 3.1.2`, and `scikit-learn 1.10.0`).
 - **Optional `pydreg[explain]` extra** (`kernelexplain>=0.1.1`) and core
   attribution module `pydreg.explain` (`to_kernel_model`,
   `zero_signal_baseline`, `load_loci`, `explain_positions`,
