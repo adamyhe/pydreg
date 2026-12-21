@@ -221,6 +221,14 @@ def run(
     check_input=True,
     write_outputs=True,
     progress=False,
+    explain_peaks=False,
+    explain_method="ig",
+    explain_baseline="zero-signal",
+    explain_aggregate="sum",
+    explain_max_window_size=None,
+    explain_save_features=False,
+    explain_backend=None,
+    explain_float64=False,
 ):
     """Runs the full dREG peak-calling pipeline on a pair of bigWig files
     and (by default) writes the standard output set alongside `out_prefix`.
@@ -280,7 +288,27 @@ def run(
 
     check_input: run io.check_bigwig on both bigWigs first, as run_dREG.R
     does, and raise ValueError if either looks normalized, mixes signs, or
-    has region-mapped reads. False skips it (the CLI's --skip-input-check)."""
+    has region-mapped reads. False skips it (the CLI's --skip-input-check).
+
+    explain_peaks: when True, run exact feature attribution (via
+    `kernelexplain`, optional `[explain]` extra) on the called significant
+    peaks after peak calling finishes and write `{out_prefix}.dREG.attr.plus.bw`
+    and `{out_prefix}.dREG.attr.minus.bw` (plus `.npz` if
+    `explain_save_features=True`). Validated up front before scanning so a
+    missing dependency or invalid option fails immediately."""
+    if explain_peaks:
+        from . import explain as _explain
+
+        _explain.validate_explain_options(
+            backend_name=(
+                explain_backend if explain_backend is not None else backend_name
+            ),
+            method=explain_method,
+            baseline=explain_baseline,
+            aggregate=explain_aggregate,
+            max_window_size=explain_max_window_size,
+        )
+
     numba.set_num_threads(cores)
     threadpoolctl.threadpool_limits(limits=cores)
     io.set_reader_threads(cores)
@@ -404,12 +432,54 @@ def run(
                 out_prefix, bw_plus, dense_infp, raw_peak, peak_bed, cores=cores
             )
 
-    return {
+    result = {
         "dense_infp": dense_infp,
         "raw_peak": raw_peak,
         "peak_bed": peak_bed,
         "min_score": min_score,
     }
+
+    if explain_peaks:
+        from . import explain as _explain
+
+        if peak_bed is None or len(peak_bed) == 0:
+            logger.warning("no significant peaks called; skipping peak attribution")
+            result["peak_attributions"] = None
+        else:
+            logger.info("explaining %d significant peaks...", len(peak_bed))
+            with _timed("explaining peaks"):
+                svr_model = (
+                    DREGModel(svr_model_path)
+                    if svr_model_path is not None
+                    else DREGModel.from_pretrained()
+                )
+                result["peak_attributions"] = _explain.explain_from_readers(
+                    bw_plus,
+                    bw_minus,
+                    svr_model,
+                    peak_bed,
+                    out_prefix=out_prefix,
+                    method=explain_method,
+                    baseline=explain_baseline,
+                    aggregate=explain_aggregate,
+                    max_window_size=explain_max_window_size,
+                    save_features=explain_save_features,
+                    backend_name=(
+                        explain_backend
+                        if explain_backend is not None
+                        else backend_name
+                    ),
+                    float64=explain_float64,
+                    query_chunk=query_chunk,
+                    cupy_sv_chunk=cupy_sv_chunk,
+                    tf32=tf32,
+                    cores=cores,
+                    write_outputs=write_outputs,
+                    progress=progress,
+                    release_host_sv=True,
+                )
+
+    return result
 
 
 def _write_outputs(out_prefix, bw_plus, dense_infp, raw_peak, peak_bed, cores=1):

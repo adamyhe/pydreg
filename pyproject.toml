@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "pydreg"
-version = "1.1.0"
+version = "1.2.0"
 description = "End-to-end dREG peak calling from PRO-seq/GRO-seq bigWig data"
 readme = "README.md"
 license = "GPL-3.0-only"
@@ -97,9 +97,15 @@ mlx = [
 sklearn = [
   "scikit-learn>=1.4",
 ]
+# Optional exact feature-attribution mode (`pydreg explain` / `--explain-peaks`),
+# powered by kernelexplain.
+explain = [
+  "kernelexplain>=0.1.1",
+]
 
 [dependency-groups]
 dev = [
+    "kernelexplain>=0.1.1",
     "pysam>=0.22",
     "pytest>=8.0",
     "pytest-cov>=7.1.0",

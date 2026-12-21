@@ -98,6 +98,25 @@ informative position's score as a bigWig, the candidate peaks from before
 the significance test, and score and probability tracks for viewing in a
 genome browser. [`CLI.md`](CLI.md#output-files) lists every file.
 
+## Feature attribution (`pydreg explain` / `--explain-peaks`)
+
+When the optional `[explain]` extra (`kernelexplain`) is installed, pydreg can
+attribute each locus's dREG score back to the 360 strand- and scale-specific
+input bins using exact closed-form RBF Integrated Gradients (`erfcx`) or
+DeepLIFT—requiring no numerical Riemann steps or Monte Carlo sampling.
+
+- **Attribution space:** Attributions are computed in the 360-feature
+  post-logistic-scale (Stage-A) space rather than raw read counts, because the
+  per-zoom logistic scaling is scale-invariant (homogeneous of degree 0 for all
+  `t > 0`, making straight-line paths from zero raw reads discontinuous at
+  `t = 0`). The default `zero-signal` baseline sets all 360 bins to `0.01`, the
+  exact output of `_logistic_scale(0)`.
+- **Genomic bigWig projection:** Each bin of width `W` bp spreads its
+  attribution uniformly as per-base-pair density (`phi / W`) over its genomic
+  interval on its strand, and overlapping zooms sum. For any interior locus
+  with all zooms included, integrating the plus and minus attribution bigWigs
+  recovers the exact score difference `f(x) - f(baseline)`.
+
 ## Things to know
 
 - **Strand sign doesn't matter.** pydreg takes the absolute value of both
