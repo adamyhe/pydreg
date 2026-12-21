@@ -26,8 +26,9 @@ Timings on other NVIDIA GPUs and Apple Silicon, with and without `--tf32`, are i
 ## Installation
 
 ```bash
-pip install pydreg[gpu]   # Linux with an NVIDIA GPU
-pip install pydreg[mlx]   # macOS with Apple Silicon
+pip install pydreg[gpu]          # Linux with an NVIDIA GPU
+pip install pydreg[mlx]          # macOS with Apple Silicon
+pip install pydreg[gpu,explain]  # add exact feature attribution (pydreg explain)
 pydreg --help
 ```
 
@@ -60,7 +61,14 @@ pydreg plus.bw minus.bw out_prefix --cores 8 --verbose
 | `--backend` | `auto` (default) picks the GPU if one is usable, otherwise the CPU. |
 | `--tf32` | Faster on newer GPUs (A100, L40S, RTX 30-series and newer, Apple M5), but agrees slightly less closely with dREG. |
 | `--seed N` | Makes peak calls exactly repeatable from run to run. |
+| `--explain-peaks` | Also write strand-specific attribution bigWigs for called peaks (requires `pydreg[explain]`). |
 | `-v`, `--verbose` | Print progress messages. |
+
+To explain existing peaks or arbitrary genomic loci directly (with `pydreg[explain]` installed):
+
+```bash
+pydreg explain plus.bw minus.bw out_prefix.dREG.peak.full.bed.gz out_prefix --cores 8
+```
 
 From Python:
 

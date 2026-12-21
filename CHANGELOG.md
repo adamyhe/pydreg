@@ -12,6 +12,41 @@ Performance changes are summarized here; the full measurements, including
 approaches that were tried and rejected, are in
 [`docs/PERF_LOG.md`](docs/PERF_LOG.md).
 
+## [1.2.0] - 2026-12-20
+
+Adds exact closed-form feature attribution and genomic bigWig projection for
+dREG scores (`pydreg explain` and `--explain-peaks`), powered by
+[`kernelexplain`](https://pypi.org/project/kernelexplain/) via an optional
+`pydreg[explain]` extra. Default peak-calling behavior and outputs are
+unchanged.
+
+### Added
+- **Optional `pydreg[explain]` extra** (`kernelexplain>=0.1.1`) and core
+  attribution module `pydreg.explain` (`to_kernel_model`,
+  `zero_signal_baseline`, `load_loci`, `explain_positions`,
+  `project_attributions_to_intervals`, `run_explain`)
+  ([#50](https://github.com/adamyhe/pydreg/pull/50)).
+- **`pydreg explain` CLI subcommand** (`pydreg explain plus.bw minus.bw
+  loci.bed out_prefix`) computing exact closed-form RBF Integrated Gradients
+  (`--method ig`, default) or DeepLIFT (`--method deeplift`) in Stage-A
+  feature space against the silent-genome `0.01` baseline (`--baseline
+  zero-signal`, or `--baseline mean`) and projecting multi-scale bin
+  attributions via an `O(M log M)` Numba sweep-line to
+  `{out_prefix}.dREG.attr.plus.bw` and `{out_prefix}.dREG.attr.minus.bw`
+  (plus optional `{out_prefix}.dREG.attr.npz` via `--save-features`)
+  ([#50](https://github.com/adamyhe/pydreg/pull/50)).
+- **`--explain-peaks` flag on `pydreg`** peak calling (plus `--explain-method`,
+  `--explain-baseline`, `--explain-aggregate`, `--explain-max-window-size`,
+  `--explain-save-features`, `--explain-backend`, `--explain-float64`) with
+  fail-fast option validation before scanning and post-peak-calling execution
+  ([#50](https://github.com/adamyhe/pydreg/pull/50)).
+- `tests/test_explain.py` covering `DREGModel` → `KernelModel` parity,
+  64-point Gauss-Legendre numerical IG exactness, brute-force dense projection
+  parity, bigWig round-trip integral completeness, BED/peak loading,
+  `--explain-peaks` integration, and CPU vs. CuPy GPU parity, plus updated
+  `docs/CLI.md`, `docs/METHODS.md`, and `README.md`
+  ([#50](https://github.com/adamyhe/pydreg/pull/50)).
+
 ## [1.1.0] - 2026-12-12
 
 Major performance, memory/VRAM, and dependency-slimdown release. Default peak
@@ -363,7 +398,9 @@ five GPUs.
   RF-assisted peak calling, FDR filtering, output writing), with the
   pretrained models hosted on Hugging Face.
 
-[Unreleased]: https://github.com/adamyhe/pydreg/compare/v1.0.1...HEAD
+[Unreleased]: https://github.com/adamyhe/pydreg/compare/v1.2.0...HEAD
+[1.2.0]: https://github.com/adamyhe/pydreg/compare/v1.1.0...v1.2.0
+[1.1.0]: https://github.com/adamyhe/pydreg/compare/v1.0.1...v1.1.0
 [1.0.1]: https://github.com/adamyhe/pydreg/compare/v1.0.0...v1.0.1
 [1.0.0]: https://github.com/adamyhe/pydreg/compare/v0.4.0...v1.0.0
 [0.4.0]: https://github.com/adamyhe/pydreg/compare/v0.3.4...v0.4.0
