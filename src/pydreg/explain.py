@@ -31,16 +31,16 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
 import gc
 import logging
+import os
 import time
 
 import numba
 import numpy as np
 import pandas as pd
 import threadpoolctl
-from figwig import BigWigReader
 from tqdm.auto import tqdm
 
-from . import backend, features, io
+from . import __version__, backend, features, io
 from ._numba_guard import parallel_guard
 from .models import DREGModel
 
@@ -829,33 +829,101 @@ def write_explain_outputs(
     half_n_windows=None,
     save_features=False,
     cores=1,
+    output_format="bw",
+    fw_path=None,
+    fw_append=False,
+    sample=None,
+    track_metadata=None,
+    genome=None,
+    method=None,
+    baseline=None,
+    aggregate=None,
 ):
-    """Write strand-specific attribution bigWigs (and optional feature `.npz`)."""
-    bw_n_jobs = max(1, cores // min(cores, 2)) if cores > 1 else 1
-    plus_path = f"{out_prefix}.dREG.attr.plus.bw"
-    minus_path = f"{out_prefix}.dREG.attr.minus.bw"
+    """Write strand-specific attribution tracks as bigWigs (`output_format='bw'`),
+    a figwig file (`output_format='fw'`), or both (`output_format='both'`),
+    plus optional feature `.npz`."""
+    io.validate_output_format(output_format)
+    written = {}
 
-    with ThreadPoolExecutor(max_workers=min(max(1, cores), 2)) as pool:
-        f_plus = pool.submit(
-            io.write_bigwig,
-            plus_path,
-            chrom_sizes,
-            plus_df,
-            value_col="value",
-            n_jobs=bw_n_jobs,
-        )
-        f_minus = pool.submit(
-            io.write_bigwig,
-            minus_path,
-            chrom_sizes,
-            minus_df,
-            value_col="value",
-            n_jobs=bw_n_jobs,
-        )
-        f_plus.result()
-        f_minus.result()
+    if output_format in ("bw", "both"):
+        bw_n_jobs = max(1, cores // min(cores, 2)) if cores > 1 else 1
+        plus_path = f"{out_prefix}.dREG.attr.plus.bw"
+        minus_path = f"{out_prefix}.dREG.attr.minus.bw"
 
-    written = {"plus_bw": plus_path, "minus_bw": minus_path}
+        with ThreadPoolExecutor(max_workers=min(max(1, cores), 2)) as pool:
+            f_plus = pool.submit(
+                io.write_bigwig,
+                plus_path,
+                chrom_sizes,
+                plus_df,
+                value_col="value",
+                n_jobs=bw_n_jobs,
+            )
+            f_minus = pool.submit(
+                io.write_bigwig,
+                minus_path,
+                chrom_sizes,
+                minus_df,
+                value_col="value",
+                n_jobs=bw_n_jobs,
+            )
+            f_plus.result()
+            f_minus.result()
+        written["plus_bw"] = plus_path
+        written["minus_bw"] = minus_path
+
+    if output_format in ("fw", "both"):
+        target_fw = fw_path if fw_path is not None else f"{out_prefix}.dREG.attr.fw"
+        base_meta = dict(track_metadata) if track_metadata else {}
+        if sample is not None:
+            base_meta["sample"] = sample
+        if method is not None:
+            base_meta["method"] = str(method)
+        if isinstance(baseline, str):
+            base_meta["baseline"] = baseline
+        if aggregate is not None:
+            base_meta["aggregate"] = str(aggregate)
+        prefix = f"{sample}." if sample is not None else ""
+        group_specs = [
+            (
+                {
+                    **base_meta,
+                    "name": f"{prefix}attr.+",
+                    "dtype": "float32",
+                    "kind": "attribution",
+                    "strand": "+",
+                },
+                plus_df,
+                "value",
+            ),
+            (
+                {
+                    **base_meta,
+                    "name": f"{prefix}attr.-",
+                    "dtype": "float32",
+                    "kind": "attribution",
+                    "strand": "-",
+                },
+                minus_df,
+                "value",
+            ),
+        ]
+        file_attrs = {
+            "tool": "pydreg",
+            "pydreg_version": __version__,
+            "missing": "0.0",
+        }
+        io.write_figwig_tracks(
+            target_fw,
+            chrom_sizes,
+            group_specs,
+            attributes=file_attrs,
+            genome=genome,
+            append=fw_append,
+            n_jobs=cores,
+        )
+        written["attr_fw"] = target_fw
+
     if save_features:
         npz_path = f"{out_prefix}.dREG.attr.npz"
         np.savez_compressed(
@@ -892,12 +960,19 @@ def explain_from_readers(
     tf32=False,
     cores=1,
     write_outputs=True,
+    output_format="bw",
+    fw_path=None,
+    fw_append=False,
+    sample=None,
+    track_metadata=None,
+    genome=None,
     progress=False,
     release_host_sv=False,
 ):
-    """Run attribution and genomic projection using already-open bigWig readers
-    and an already-loaded `DREGModel`. Shared by `run_explain` and
-    `pipeline.run(..., explain_peaks=True)`."""
+    """Run attribution and genomic projection using already-open bigWig/figwig
+    readers and an already-loaded `DREGModel`. Shared by `run_explain`,
+    `run_explain_batch`, and `pipeline.run(..., explain_peaks=True)`."""
+    io.validate_output_format(output_format)
     loci_df = load_loci(loci, step=step)
     window_sizes = dreg_model.window_sizes.copy()
     half_n_windows = dreg_model.half_n_windows.copy()
@@ -930,7 +1005,7 @@ def explain_from_readers(
 
     written = {}
     if write_outputs:
-        if out_prefix is None:
+        if out_prefix is None and not (output_format == "fw" and fw_path is not None and not save_features):
             raise ValueError("out_prefix is required when write_outputs=True")
         written = write_explain_outputs(
             out_prefix,
@@ -945,6 +1020,15 @@ def explain_from_readers(
             half_n_windows=half_n_windows,
             save_features=save_features,
             cores=cores,
+            output_format=output_format,
+            fw_path=fw_path,
+            fw_append=fw_append,
+            sample=sample,
+            track_metadata=track_metadata,
+            genome=genome,
+            method=method,
+            baseline=baseline,
+            aggregate=aggregate,
         )
 
     return {
@@ -979,13 +1063,20 @@ def run_explain(
     cores=1,
     check_input=True,
     write_outputs=True,
+    output_format="bw",
+    plus_track=None,
+    minus_track=None,
+    select=None,
+    allow_int_index=True,
     progress=False,
 ):
-    """End-to-end driver for `pydreg explain`: opens bigWigs, loads `DREGModel`,
+    """End-to-end driver for `pydreg explain`: opens either a pair of bigWigs
+    or a single figwig (`.fw`) file (`minus_bw_path=None`), loads `DREGModel`,
     computes exact Stage-A attributions for `loci` (BED file or DataFrame), and
-    writes `{out_prefix}.dREG.attr.plus.bw` and
-    `{out_prefix}.dREG.attr.minus.bw` (plus optional `.npz` when
+    writes `{out_prefix}.dREG.attr.plus.bw`/`minus.bw` and/or
+    `{out_prefix}.dREG.attr.fw` (plus optional `.npz` when
     `save_features=True`)."""
+    io.validate_output_format(output_format)
     validate_explain_options(
         backend_name=backend_name,
         method=method,
@@ -999,22 +1090,16 @@ def run_explain(
     io.set_reader_threads(cores)
     try:
         with threadpoolctl.threadpool_limits(limits=cores):
-            bw_plus = BigWigReader(plus_bw_path)
-            bw_minus = BigWigReader(minus_bw_path)
+            pair = io.open_signal_pair(
+                plus_bw_path,
+                minus_bw_path,
+                plus_track=plus_track,
+                minus_track=minus_track,
+                select=select,
+                allow_int_index=allow_int_index,
+            )
             if check_input:
-                problems = [
-                    f"{path} {failure}"
-                    for path, bw in ((plus_bw_path, bw_plus), (minus_bw_path, bw_minus))
-                    for failure in io.check_bigwig(bw)
-                ]
-                if problems:
-                    raise ValueError(
-                        "input bigWigs don't look like dREG input (unnormalized, "
-                        "single-signed, 3'-point read counts):\n  "
-                        + "\n  ".join(problems)
-                        + "\nSee https://github.com/Danko-Lab/dREG#data-preparation. "
-                        "Pass --skip-input-check (check_input=False) to run anyway."
-                    )
+                io.check_signal_pair(pair)
 
             t0 = time.perf_counter()
             logger.info("loading SVR model...")
@@ -1026,8 +1111,8 @@ def run_explain(
             logger.info("loading SVR model done in %.2fs", time.perf_counter() - t0)
 
             return explain_from_readers(
-                bw_plus,
-                bw_minus,
+                pair.plus,
+                pair.minus,
                 model,
                 loci,
                 out_prefix=out_prefix,
@@ -1044,9 +1129,122 @@ def run_explain(
                 tf32=tf32,
                 cores=cores,
                 write_outputs=write_outputs,
+                output_format=output_format,
+                track_metadata=pair.metadata,
+                genome=pair.genome,
                 progress=progress,
                 release_host_sv=True,
             )
+    finally:
+        numba.set_num_threads(prev_numba_threads)
+        io.set_reader_threads(prev_reader_threads)
+
+
+def run_explain_batch(
+    fw_path,
+    loci,
+    out_dir,
+    *,
+    select=None,
+    group_by=None,
+    method="ig",
+    baseline="zero-signal",
+    aggregate="sum",
+    max_window_size=None,
+    step=None,
+    save_features=False,
+    backend_name=None,
+    float64=False,
+    svr_model_path=None,
+    query_chunk=None,
+    cupy_sv_chunk=None,
+    tf32=False,
+    cores=1,
+    check_input=True,
+    write_outputs=True,
+    output_format="bw",
+    progress=False,
+):
+    """Run exact feature attribution for `loci` across every paired sample in
+    a multi-sample figwig (`.fw`) file, loading `DREGModel` once.
+
+    With `output_format='fw'` (or `'both'`), appends every sample's
+    `{sample}.attr.+` and `{sample}.attr.-` tracks into one combined
+    `{out_dir}/dREG.attr.fw`. Returns `{sample_name: explain_result}`."""
+    io.validate_output_format(output_format)
+    validate_explain_options(
+        backend_name=backend_name,
+        method=method,
+        baseline=baseline,
+        aggregate=aggregate,
+        max_window_size=max_window_size,
+    )
+    prev_numba_threads = numba.get_num_threads()
+    prev_reader_threads = io._N_JOBS
+    numba.set_num_threads(cores)
+    io.set_reader_threads(cores)
+    try:
+        with threadpoolctl.threadpool_limits(limits=cores):
+            pairs = io.resolve_figwig_pairs(
+                fw_path, select=select, group_by=group_by
+            )
+            logger.info(
+                "resolved %d sample pair(s) from %s: %s",
+                len(pairs),
+                fw_path,
+                ", ".join(p.sample for p in pairs),
+            )
+            if check_input:
+                for pair in pairs:
+                    io.check_signal_pair(pair)
+
+            loci_df = load_loci(loci, step=step)
+
+            if write_outputs:
+                os.makedirs(out_dir, exist_ok=True)
+
+            t0 = time.perf_counter()
+            logger.info("loading SVR model...")
+            model = (
+                DREGModel(svr_model_path)
+                if svr_model_path is not None
+                else DREGModel.from_pretrained()
+            )
+            logger.info("loading SVR model done in %.2fs", time.perf_counter() - t0)
+
+            combined_attr_fw = os.path.join(out_dir, "dREG.attr.fw")
+            results = {}
+            for idx, pair in enumerate(pairs):
+                sample_prefix = os.path.join(out_dir, pair.sample)
+                results[pair.sample] = explain_from_readers(
+                    pair.plus,
+                    pair.minus,
+                    model,
+                    loci_df,
+                    out_prefix=sample_prefix,
+                    method=method,
+                    baseline=baseline,
+                    aggregate=aggregate,
+                    max_window_size=max_window_size,
+                    step=None,  # already tiled into loci_df
+                    save_features=save_features,
+                    backend_name=backend_name,
+                    float64=float64,
+                    query_chunk=query_chunk,
+                    cupy_sv_chunk=cupy_sv_chunk,
+                    tf32=tf32,
+                    cores=cores,
+                    write_outputs=write_outputs,
+                    output_format=output_format,
+                    fw_path=combined_attr_fw,
+                    fw_append=(idx > 0),
+                    sample=pair.sample,
+                    track_metadata=pair.metadata,
+                    genome=pair.genome,
+                    progress=progress,
+                    release_host_sv=(idx == len(pairs) - 1),
+                )
+            return results
     finally:
         numba.set_num_threads(prev_numba_threads)
         io.set_reader_threads(prev_reader_threads)

@@ -2,6 +2,7 @@
 
 ```bash
 pydreg plus.bw minus.bw out_prefix [options]
+pydreg input.fw out_prefix [options]
 ```
 
 `pydreg --help` prints the same options in short form. This page explains
@@ -15,17 +16,38 @@ what each one does and when you'd change it.
   dREG expects. The Danko lab's
   [proseq2.0](https://github.com/Danko-Lab/proseq2.0/) pipeline produces
   them.
-- `minus.bw` can hold positive or negative values. pydreg takes the
-  absolute value of both strands, as the original does, so the sign
-  convention doesn't affect results.
+- **`input.fw` (or `.figwig` / `.figWig`)**: a single [figwig](https://github.com/jmschrei/figwig)
+  file holding strand-specific tracks, auto-detected by its `FIGW` file
+  magic (or `.fw`/`.figwig` extension). Because a `.fw` file can store
+  arbitrary tracks in any order, pydreg never infers strands by track
+  position:
+  - Pass `--plus-track NAME --minus-track NAME` to pick two tracks
+    explicitly (contradictory `strand` metadata raises an error).
+  - Or narrow a multi-track file with `--select KEY=VALUE ...` (matching
+    `figwig fw2bw --select`); when exactly 2 candidate tracks remain,
+    pydreg resolves them via `strand` metadata (`+`/`-`, as written by
+    `figwig bam2fw`), or falls back with a warning to a strict same-stem
+    complementary-suffix match (e.g. `.+`/`.-`, `_plus`/`_minus`,
+    `_pl`/`_mn`, or bare `plus`/`minus`). Any ambiguity fails closed with
+    a table of the file's tracks.
+  - For a multi-sample `.fw` file, opt into batch mode with
+    `--all-samples` or `--group-by KEY [KEY ...]` (treating `out_prefix`
+    as an output directory). Models are loaded once and reused across all
+    samples.
+- `minus.bw` (or the minus track in a `.fw` file) can hold positive or
+  negative values. pydreg takes the absolute value of both strands in
+  feature extraction, while the plus strand must be non-negative (a
+  negative plus track is flagged as a likely strand swap).
 - **`out_prefix`**: prefix for every output file (see
-  [Output files](#output-files)).
+  [Output files](#output-files)), or output directory in batch mode.
 
-Before doing anything else, pydreg samples both bigWigs and stops with an
+Before doing anything else, pydreg checks both strands and stops with an
 error if they look wrong: non-integer (normalized) values, a mix of
-positive and negative values in one file, or reads that cover whole
-regions instead of single 3′ points. This check is ported from dREG's
-`check_bigwig`. `--skip-input-check` turns it off.
+positive and negative values in one track, negative values on the plus
+strand, or reads that cover whole regions instead of single 3′ points.
+This check is ported from dREG's `check_bigwig` (and uses exact
+precomputed stats/dtypes for `.fw` tracks). `--skip-input-check` turns
+it off.
 
 ## Main options
 
@@ -41,8 +63,13 @@ Most people only need these.
 | `--no-progress` | off | Hide progress bars. They're hidden automatically when output isn't a terminal. |
 | `--svr-model PATH` | download | Use a local SVR scoring model (`.safetensors` or `.safetensors.zst`) instead of downloading the pretrained one. |
 | `--rf-model PATH` | download | Use a local random-forest peak-splitting model instead of downloading the pretrained one. |
-| `--skip-input-check` | off | Skip the bigWig sanity check described above. |
-| `--explain-peaks` | off | After peak calling, compute exact feature attributions for all called significant peaks (requires `pip install 'pydreg[explain]'`) and write `{out_prefix}.dREG.attr.plus.bw` and `{out_prefix}.dREG.attr.minus.bw`. Supports `--explain-method {ig,deeplift}`, `--explain-baseline {zero-signal,mean}`, `--explain-aggregate {sum,mean}`, `--explain-max-window-size N`, `--explain-save-features`, `--explain-backend {auto,cupy,cpu,numpy}`, and `--explain-float64`. |
+| `--skip-input-check` | off | Skip the bigWig/figwig sanity check described above. |
+| `--plus-track NAME` / `--minus-track NAME` | unset | Explicitly choose plus- and minus-strand track names inside a `.fw` input (cannot be combined with `--select`, `--all-samples`, or `--group-by`). |
+| `--select KEY=VALUE ...` | unset | Filter tracks inside a `.fw` input by metadata attributes before strand resolution or batching. |
+| `--all-samples` | off | Batch mode over all paired tracks in a multi-sample `.fw` file (`out_prefix` is treated as an output directory). |
+| `--group-by KEY ...` | unset | Batch mode grouping `.fw` tracks into sample pairs by one or more metadata keys (`out_prefix` is treated as an output directory). |
+| `--output-format {bw,fw,both}` | `bw` | Output format for continuous signal tracks: standard bigWigs (`bw`), a figwig file (`fw`: `{out_prefix}.dREG.fw` or combined `{out_dir}/dREG.fw` in batch mode), or `both`. BED/tabix outputs are always written. |
+| `--explain-peaks` | off | After peak calling, compute exact feature attributions for all called significant peaks (requires `pip install 'pydreg[explain]'`) and write `{out_prefix}.dREG.attr.plus.bw` / `minus.bw` (and/or `.dREG.attr.fw` according to `--output-format`). Supports `--explain-method {ig,deeplift}`, `--explain-baseline {zero-signal,mean}`, `--explain-aggregate {sum,mean}`, `--explain-max-window-size N`, `--explain-save-features`, `--explain-backend {auto,cupy,cpu,numpy}`, and `--explain-float64`. |
 
 ## Tuning options
 
@@ -104,16 +131,23 @@ Given `out_prefix`, pydreg writes:
 | `{out_prefix}.dREG.peak.prob.bed.gz` / `.bw` (+`.tbi`) | Significant peaks' `1 - p-value`. |
 
 `.bed.gz` files are bgzipped and tabix-indexed. `.bw` files are standard
-bigWig tracks.
+bigWig tracks. With `--output-format fw` (or `both`), continuous tracks
+are written to `{out_prefix}.dREG.fw` (`infp`, `peak_score`, `peak_prob`
+with `kind` and inherited input metadata; in batch mode, all samples are
+appended into `{out_dir}/dREG.fw` as `{sample}.infp`, `{sample}.peak_score`,
+`{sample}.peak_prob`, while BED/tabix files are written per sample as
+`{out_dir}/{sample}.dREG.*.bed.gz`).
 
 ## Python API
 
-The CLI is a thin wrapper around `pipeline.run`, which takes the same
-options as keyword arguments:
+The CLI is a thin wrapper around `pipeline.run` (and `pipeline.run_batch`
+for multi-sample `.fw` files), which take the same options as keyword
+arguments:
 
 ```python
 from pydreg import pipeline
 
+# BigWig pair
 result = pipeline.run(
     "plus.bw",
     "minus.bw",
@@ -124,6 +158,26 @@ result = pipeline.run(
     tf32=False,
 )
 # result: {"dense_infp": ..., "raw_peak": ..., "peak_bed": ..., "min_score": ...}
+
+# Single figwig file
+result = pipeline.run(
+    "sample.fw",
+    None,
+    "out_prefix",
+    select={"assay": "PRO-seq"},
+    output_format="fw",
+    cores=8,
+)
+
+# Multi-sample figwig cohort (loads models once)
+results = pipeline.run_batch(
+    "cohort.fw",
+    "out_dir",
+    select={"assay": "PRO-seq"},
+    group_by="sample",
+    output_format="fw",
+    cores=8,
+)
 ```
 
 Pass `write_outputs=False` to get the results back as DataFrames without
@@ -137,7 +191,15 @@ installs [`kernelexplain`](https://pypi.org/project/kernelexplain/)).
 
 ```bash
 pydreg explain plus.bw minus.bw peaks.dREG.peak.full.bed.gz out_prefix [options]
+pydreg explain input.fw peaks.dREG.peak.full.bed.gz out_prefix [options]
 ```
+
+`pydreg explain` accepts the same `.fw`/`.figwig` selection, batching
+(`--plus-track`, `--minus-track`, `--select`, `--all-samples`, `--group-by`),
+and `--output-format {bw,fw,both}` options as `pydreg`. With
+`--output-format fw`, strand-specific attribution tracks (`attr.+`,
+`attr.-`, or `{sample}.attr.+`, `{sample}.attr.-` in batch mode) are
+written to `{out_prefix}.dREG.attr.fw` (or `{out_dir}/dREG.attr.fw`).
 
 `loci_bed` can be a `{prefix}.dREG.peak.full.bed.gz` file (its column-6 peak
 center is used automatically), any standard BED3/BED4/BED6 file (uses the

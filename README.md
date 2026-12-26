@@ -51,9 +51,10 @@ The pretrained models are downloaded from [Hugging Face](https://huggingface.co/
 
 ```bash
 pydreg plus.bw minus.bw out_prefix --cores 8 --verbose
+pydreg sample.fw out_prefix --cores 8 --verbose   # or a single figwig (.fw/.figwig) file
 ```
 
-`plus.bw` and `minus.bw` are strand-specific bigWigs of raw, unnormalized, 3′-mapped read counts. This is the same input dREG takes, and the Danko lab's [proseq2.0](https://github.com/Danko-Lab/proseq2.0/) pipeline produces it. The options most people will want:
+`plus.bw` and `minus.bw` are strand-specific bigWigs of raw, unnormalized, 3′-mapped read counts (or pass a single [figwig](https://github.com/jmschrei/figwig) `.fw`/`.figwig` file, with `--select`, `--plus-track`/`--minus-track`, or `--all-samples`/`--group-by` for multi-track files). This is the same input dREG takes, and the Danko lab's [proseq2.0](https://github.com/Danko-Lab/proseq2.0/) pipeline produces it. The options most people will want:
 
 | flag | what it does |
 |---|---|
@@ -61,7 +62,8 @@ pydreg plus.bw minus.bw out_prefix --cores 8 --verbose
 | `--backend` | `auto` (default) picks the GPU if one is usable, otherwise the CPU. |
 | `--tf32` | Faster on newer GPUs (A100, L40S, RTX 30-series and newer, Apple M5), but agrees slightly less closely with dREG. |
 | `--seed N` | Makes peak calls exactly repeatable from run to run. |
-| `--explain-peaks` | Also write strand-specific attribution bigWigs for called peaks (requires `pydreg[explain]`). |
+| `--output-format` | `bw` (default), `fw` (`.dREG.fw`), or `both` for continuous signal tracks. |
+| `--explain-peaks` | Also write strand-specific attribution tracks for called peaks (requires `pydreg[explain]`). |
 | `-v`, `--verbose` | Print progress messages. |
 
 To explain existing peaks or arbitrary genomic loci directly (with `pydreg[explain]` installed):

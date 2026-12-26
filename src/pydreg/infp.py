@@ -90,23 +90,16 @@ def _dedupe_centers(chrom_size, centers, stride=1):
 def _scan_chrom(bw_plus, bw_minus, chrom, chrom_size, has_minus, phases, step, pool=None):
     """Scans one chromosome for informative positions."""
     centers = []
-    if has_minus:
-        if pool is not None:
-            minus_future = pool.submit(
-                io.windowed_sum, bw_minus, chrom, 0, step, chrom_size
-            )
-            fine_plus = io.windowed_sum(bw_plus, chrom, 0, step, chrom_size)
-            fine_minus = minus_future.result()
-        else:
-            with ThreadPoolExecutor(max_workers=1) as local_pool:
-                minus_future = local_pool.submit(
-                    io.windowed_sum, bw_minus, chrom, 0, step, chrom_size
-                )
-                fine_plus = io.windowed_sum(bw_plus, chrom, 0, step, chrom_size)
-                fine_minus = minus_future.result()
-    else:
-        fine_plus = io.windowed_sum(bw_plus, chrom, 0, step, chrom_size)
-        fine_minus = None
+    fine_plus, fine_minus = io.windowed_sum_pair(
+        bw_plus,
+        bw_minus,
+        chrom,
+        0,
+        step,
+        chrom_size,
+        has_minus=has_minus,
+        pool=pool,
+    )
 
     # For WINDOW_OR, any phase >= WINDOW_OR with the same remainder modulo
     # WINDOW_OR as an earlier phase tiles a strict subset of the exact same

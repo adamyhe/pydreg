@@ -168,3 +168,145 @@ def test_explain_peaks_flags_pass_through(monkeypatch):
     assert kwargs["explain_backend"] == "auto"
     assert kwargs["explain_method"] == "deeplift"
     assert kwargs["explain_save_features"] is True
+
+
+def test_cli_single_figwig_positional_autodetects_fw_and_figwig(monkeypatch):
+    calls = []
+    monkeypatch.setattr(
+        cli.pipeline, "run", lambda *args, **kwargs: calls.append((args, kwargs))
+    )
+    cli.main(
+        [
+            "sample.figWig",
+            "out_prefix",
+            "--select",
+            "assay=PRO-seq",
+            "rep=1",
+            "--output-format",
+            "fw",
+        ]
+    )
+    assert len(calls) == 1
+    args, kwargs = calls[0]
+    assert args == ("sample.figWig", None, "out_prefix")
+    assert kwargs["select"] == ["assay=PRO-seq", "rep=1"]
+    assert kwargs["allow_int_index"] is False
+    assert kwargs["output_format"] == "fw"
+
+
+def test_cli_single_figwig_explicit_tracks(monkeypatch):
+    calls = []
+    monkeypatch.setattr(
+        cli.pipeline, "run", lambda *args, **kwargs: calls.append((args, kwargs))
+    )
+    cli.main(
+        [
+            "sample.fw",
+            "out_prefix",
+            "--plus-track",
+            "k562.+",
+            "--minus-track",
+            "k562.-",
+            "--output-format",
+            "both",
+        ]
+    )
+    args, kwargs = calls[0]
+    assert args == ("sample.fw", None, "out_prefix")
+    assert kwargs["plus_track"] == "k562.+"
+    assert kwargs["minus_track"] == "k562.-"
+    assert kwargs["output_format"] == "both"
+
+
+def test_cli_figwig_batch_routes_to_run_batch(monkeypatch):
+    calls = []
+    monkeypatch.setattr(
+        cli.pipeline, "run_batch", lambda *args, **kwargs: calls.append((args, kwargs))
+    )
+    cli.main(
+        [
+            "cohort.fw",
+            "out_dir",
+            "--group-by",
+            "biosample",
+            "replicate",
+            "--select",
+            "assay=PRO-seq",
+            "--output-format",
+            "fw",
+        ]
+    )
+    assert len(calls) == 1
+    args, kwargs = calls[0]
+    assert args == ("cohort.fw", "out_dir")
+    assert kwargs["group_by"] == ["biosample", "replicate"]
+    assert kwargs["select"] == ["assay=PRO-seq"]
+    assert kwargs["output_format"] == "fw"
+
+
+def test_cli_explain_figwig_single_and_batch(monkeypatch):
+    single_calls = []
+    batch_calls = []
+    monkeypatch.setattr(
+        cli.explain,
+        "run_explain",
+        lambda *args, **kwargs: single_calls.append((args, kwargs)),
+    )
+    monkeypatch.setattr(
+        cli.explain,
+        "run_explain_batch",
+        lambda *args, **kwargs: batch_calls.append((args, kwargs)),
+    )
+
+    cli.main(["explain", "sample.fw", "peaks.bed", "out", "--output-format", "fw"])
+    assert single_calls[0][0] == ("sample.fw", None, "peaks.bed", "out")
+    assert single_calls[0][1]["output_format"] == "fw"
+    assert single_calls[0][1]["allow_int_index"] is False
+
+    cli.main(
+        [
+            "explain",
+            "cohort.figwig",
+            "peaks.bed",
+            "out_dir",
+            "--all-samples",
+            "--output-format",
+            "fw",
+        ]
+    )
+    assert batch_calls[0][0] == ("cohort.figwig", "peaks.bed", "out_dir")
+    assert batch_calls[0][1]["output_format"] == "fw"
+
+
+def test_cli_rejects_invalid_figwig_flag_combinations():
+    import pytest
+
+    # 2 args with a .bw file is rejected
+    with pytest.raises(SystemExit):
+        cli.main(["plus.bw", "out"])
+
+    # Figwig-only flags with a bigWig pair are rejected
+    with pytest.raises(SystemExit):
+        cli.main(["plus.bw", "minus.bw", "out", "--select", "assay=PRO-seq"])
+
+    # Only one of --plus-track / --minus-track is rejected
+    with pytest.raises(SystemExit):
+        cli.main(["sample.fw", "out", "--plus-track", "a"])
+
+    # Combining --plus-track/--minus-track with --all-samples is rejected
+    with pytest.raises(SystemExit):
+        cli.main(
+            [
+                "sample.fw",
+                "out",
+                "--plus-track",
+                "a",
+                "--minus-track",
+                "b",
+                "--all-samples",
+            ]
+        )
+
+    # 3 args to explain with a .bw file is rejected
+    with pytest.raises(SystemExit):
+        cli.main(["explain", "plus.bw", "peaks.bed", "out"])

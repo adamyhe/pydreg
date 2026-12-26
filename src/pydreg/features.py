@@ -248,18 +248,32 @@ def _extract_features_cluster(
     hi = int(cluster_centers[-1]) + max_dist + 1
     offsets = (cluster_centers - lo).astype(np.int64)
 
-    def strand_csum(bw):
-        return _abs_cumsum(io.fetch_raw(bw, chrom, lo, hi, dtype=np.float32))
-
-    if pool is not None:
-        rev_future = pool.submit(strand_csum, bw_minus)
-        csum_fwd = strand_csum(bw_plus)
-        csum_rev = rev_future.result()
+    if io._shared_figwig_reader(bw_plus, bw_minus) is not None:
+        raw_fwd, raw_rev = io.fetch_raw_pair(
+            bw_plus, bw_minus, chrom, lo, hi, dtype=np.float32
+        )
+        if pool is not None:
+            rev_future = pool.submit(_abs_cumsum, raw_rev)
+            csum_fwd = _abs_cumsum(raw_fwd)
+            csum_rev = rev_future.result()
+        else:
+            with ThreadPoolExecutor(max_workers=1) as local_pool:
+                rev_future = local_pool.submit(_abs_cumsum, raw_rev)
+                csum_fwd = _abs_cumsum(raw_fwd)
+                csum_rev = rev_future.result()
     else:
-        with ThreadPoolExecutor(max_workers=1) as local_pool:
-            rev_future = local_pool.submit(strand_csum, bw_minus)
+        def strand_csum(bw):
+            return _abs_cumsum(io.fetch_raw(bw, chrom, lo, hi, dtype=np.float32))
+
+        if pool is not None:
+            rev_future = pool.submit(strand_csum, bw_minus)
             csum_fwd = strand_csum(bw_plus)
             csum_rev = rev_future.result()
+        else:
+            with ThreadPoolExecutor(max_workers=1) as local_pool:
+                rev_future = local_pool.submit(strand_csum, bw_minus)
+                csum_fwd = strand_csum(bw_plus)
+                csum_rev = rev_future.result()
     _check_finite(csum_fwd[-1], chrom, lo, hi)
     _check_finite(csum_rev[-1], chrom, lo, hi)
 
